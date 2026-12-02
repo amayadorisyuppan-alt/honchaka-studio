@@ -42,9 +42,10 @@ import {
   normalizePrintRules,
   isPresetId,
   isLoadableImageSrc,
+  defaultSettings,
 } from '../models/project';
 import type { BgSpec, BodyFontId, Manuscript, ProjectSettings, SourceFile } from '../models/project';
-import { COVER_FONTS, PAPER_TYPES, sanitizeCoverModeLook } from '../models/cover';
+import { COVER_FONTS, PAPER_TYPES, defaultCoverSettings, sanitizeCoverModeLook } from '../models/cover';
 import { EDITION } from '../edition';
 import { APP_VERSION } from '../version';
 import { plainText } from '../models/inlineImages';
@@ -469,7 +470,15 @@ export function sanitize(
    * (2026-09-25 見直し S1-5: コラム・挿絵のページが「読み込みました」だけで黙って消えていた)
    */
   const removed: string[] = [];
-  const s = { ...loaded.settings };
+  /*
+   * **色の欄は、まず全部 #rrggbb か確かめる。**(2026-12-02 サーバーの安全点検の 1)
+   * 色は組版の CSS(typeset/css.ts の `color: ${…}` など)へそのまま入る。`#000;}</style><img src=x onerror=…><style>` のような
+   * 値の .json を読むと、組版の HTML の <style> を抜けて字やタグを差し込めた。形の合わない色は既定の色へ戻す(既定に無い欄は外す)。
+   * 下の keep・oneOf などより先に回す(どれも色の欄は見ない)
+   */
+  const settingsColors = fixBadColors(loaded.settings, defaultSettings());
+  const s = { ...(settingsColors.value as ProjectSettings) };
+  if (settingsColors.bad) fixed.push(BAD_COLOR_LABEL);
   const cur = current.settings;
 
   const keep = (label: string, key: keyof ProjectSettings) => {
@@ -1027,7 +1036,10 @@ export function sanitize(
     cover = current.cover;
     fixed.push('表紙の設定');
   } else {
-    const c: CoverSettings = { ...cover };
+    // 表紙の色も同じく確かめる(背・帯・書名・著者名・あらすじの色と、表1・表4の無地の色。設定の色と同じ理由)
+    const coverColors = fixBadColors(cover, defaultCoverSettings());
+    if (coverColors.bad && !settingsColors.bad) fixed.push(BAD_COLOR_LABEL);
+    const c: CoverSettings = { ...(coverColors.value as CoverSettings) };
     if (!isCoverBg(c.background)) { c.background = current.cover.background; fixed.push('表紙(表1)の地'); }
     if (!isCoverBg(c.backCover)) { c.backCover = current.cover.backCover; fixed.push('表紙(表4)の地'); }
     // wrap / wrapSaved は「無い」が正常。あるのに形が壊れているときだけ落とす
@@ -1136,6 +1148,89 @@ export function stripBadPresetIds(v: unknown): unknown {
     }
   }
   return out ?? o;
+}
+
+/** 色の欄を読めない値から戻したときの知らせ(sanitize の fixed) */
+export const BAD_COLOR_LABEL = '色の指定';
+
+/** 色として通す形。色を選ぶ欄(<input type="color">)も見本の色も、この形だけを書く */
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+export const isHexColor = (v: unknown): v is string => typeof v === 'string' && HEX_COLOR.test(v);
+
+/**
+ * 色の欄の名前。`color`(コラム・奥付の字の色、表紙の無地の色)か、`…Color` で終わるもの
+ * (textColor・headingColor・subheadingColor・textOutlineColor・textPlateColor・chapter*Color・outlineColor・plateColor・
+ * 表紙の spineColor など)。帯の配色(bgTint・tint)と地色(bgGround・ground)は名前が違うので、sanitize の別の所で確かめている
+ */
+const COLOR_KEY = /^color$|Color$/;
+
+/**
+ * 色の欄のうち #rrggbb でないものを直した写しと、直した数を返す。(2026-12-02 サーバーの安全点検の 1)
+ *
+ * 色は組版の CSS に検査なしで入るので、ここで形を確かめる。色の欄は本全体・章ごと(番号の表)・コラムの1枚ごと・
+ * 各面の背景(BgSpec)・奥付と著者紹介・表紙と深さがまちまちなので、stripBadPresetIds と同じく場所を並べずに全体をたどる
+ * (色の欄が増えても、名前が `…Color` なら漏れない)。
+ *
+ * - 文字で #rrggbb … そのまま
+ * - 無い・null … そのまま(「指定なし」。組版は本文の色などを継ぐ)
+ * - 番号の表(chapterTextColor など)… 中の値を1つずつ見て、合わないものだけ外す(その章は本全体の色に戻る)
+ * - それ以外(形の違う文字・数・配列)… `def` の同じ場所に色があればそれ(既定の色)、無ければ欄ごと外す
+ *
+ * 外すものが無い枝は同じオブジェクトのまま返す(大きな data URI を持つ枝を写さない)
+ */
+export function fixBadColors(v: unknown, def?: unknown): { value: unknown; bad: number } {
+  let bad = 0;
+  const defAt = (d: unknown, k: string | number): unknown =>
+    d && typeof d === 'object' ? (d as Record<string, unknown>)[k as string] : undefined;
+  const walk = (x: unknown, d: unknown): unknown => {
+    if (Array.isArray(x)) {
+      let changed = false;
+      const out = x.map((e, i) => {
+        const y = walk(e, defAt(d, i));
+        if (y !== e) changed = true;
+        return y;
+      });
+      return changed ? out : x;
+    }
+    if (!x || typeof x !== 'object') return x;
+    const o = x as Record<string, unknown>;
+    let out: Record<string, unknown> | null = null;
+    for (const [k, val] of Object.entries(o)) {
+      if (!COLOR_KEY.test(k)) {
+        const y = walk(val, defAt(d, k));
+        if (y !== val) {
+          out ??= { ...o };
+          out[k] = y;
+        }
+        continue;
+      }
+      if (val === undefined || val === null || isHexColor(val)) continue;
+      if (typeof val === 'object' && !Array.isArray(val)) {
+        // 章ごとの色(番号 → 色の表)
+        const table = val as Record<string, unknown>;
+        let next: Record<string, unknown> | null = null;
+        for (const [n, c] of Object.entries(table)) {
+          if (c === undefined || c === null || isHexColor(c)) continue;
+          next ??= { ...table };
+          delete next[n];
+          bad++;
+        }
+        if (next) {
+          out ??= { ...o };
+          out[k] = next;
+        }
+        continue;
+      }
+      bad++;
+      out ??= { ...o };
+      const fallback = defAt(d, k);
+      if (isHexColor(fallback)) out[k] = fallback;
+      else delete out[k];
+    }
+    return out ?? o;
+  };
+  const value = walk(v, def);
+  return { value, bad };
 }
 
 /** 本文をひとつなぎにする(取りこぼしの検査用) */

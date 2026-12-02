@@ -26,6 +26,7 @@ import {
   type WheelEvent,
 } from 'react';
 import { CoreViewer, Navigation, PageViewMode, type Payload } from '@vivliostyle/core';
+import { NO_SCRIPTS, forbidDocumentScripts } from './noScripts';
 import { FrogPeek } from '../components/FrogMark';
 import { fontUrlsIn, prefetchFonts } from './fontPrefetch';
 import { installFontWaitGuard } from './fontWaitGuard';
@@ -287,6 +288,8 @@ function makeBuf(host: HTMLElement): Buf {
   inner.style.cssText =
     `position:absolute;top:0;left:0;right:0;bottom:${NAV_H}px;overflow:auto;opacity:0;pointer-events:none;`;
   host.appendChild(inner);
+  // 組版する HTML のスクリプト・on… の属性は動かさない(2026-12-02 安全点検の 1。Vivliostyle の既定は動かす。noScripts.ts)
+  forbidDocumentScripts(CoreViewer.prototype);
   const viewer = new CoreViewer(
     { viewportElement: inner },
     {
@@ -296,6 +299,7 @@ function makeBuf(host: HTMLElement): Buf {
       fitToScreen: true,
       pageBorderWidth: 1,
       pixelRatio: 0,
+      ...NO_SCRIPTS,
     },
   );
   const buf: Buf = { inner, viewer, job: null };

@@ -3,8 +3,9 @@
 // iframe を作り、ブラウザの印刷ダイアログ(「PDFに保存」)を開かせる方式をとる。
 // プレビューと同じ組版エンジン・同じCSSを通るので、画面とページ配分が一致する。
 
-import { printHTML } from '@vivliostyle/core';
+import { CoreViewer, printHTML } from '@vivliostyle/core';
 import { fontUrlsIn, prefetchFonts } from '../preview/fontPrefetch';
+import { forbidDocumentScripts } from '../preview/noScripts';
 
 /**
  * 組版HTMLを印刷ダイアログに送る。
@@ -31,6 +32,12 @@ export async function printToPdf(html: string, fileTitle: string, pageCss = ''):
    * (<a> は残すので、目次のリーダー線などの CSS はそのまま効く。ページ番号は data-page から引く)
    */
   const printable = html.replace(/<a\s+href="[^"]*"/g, '<a');
+  /*
+   * **刷る枠でも、組版する HTML のスクリプト・on… の属性は動かさない。**(2026-12-02 サーバーの安全点検の 1)
+   * printHTML は中で設定なしの CoreViewer を作るので、そのままでは Vivliostyle の既定(動かす)で組む。
+   * 設定を渡す口が無いので、読み込みの入口で allowScripts: false を足す(src/preview/noScripts.ts)
+   */
+  forbidDocumentScripts(CoreViewer.prototype);
   return new Promise((resolve, reject) => {
     printHTML(printable, {
       title: fileTitle,
