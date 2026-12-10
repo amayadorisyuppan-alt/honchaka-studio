@@ -7,7 +7,9 @@ import {
   HEADING_FONT_STACK,
   PRINT_TARGETS,
   THEME_BODY_FONT,
-  TRIM_SIZES,
+  trimDimsOf,
+  trimNameOf,
+  trimSizeOf,
   outputsOf,
   hasOwnBg,
   imageFormatLabel,
@@ -1718,7 +1720,7 @@ export function App() {
     return imageCheckPrompt({
       targetLabel: PRINT_TARGETS[settings.printTarget].label,
       ppi,
-      trimLabel: `${(TRIM_SIZES[settings.trim] ?? TRIM_SIZES.bunko).label}mm`,
+      trimLabel: `${trimSizeOf(settings.printTarget, settings.trim).label}mm`,
       sizes: [
         { label: '本文のページ全面（塗り足し込み）', px: fitWithin(fullPagePx(layout, ppi), PRINT_MAX_SIDE) },
         { label: '本文の中（版面いっぱい）', px: { w: mmToPx(area.w, ppi), h: mmToPx(area.h, ppi) } },
@@ -2314,9 +2316,9 @@ export function App() {
     }
     // 出し先が受け付けない判型(unsupportedTrims)。黙って判型を変えず、選び直してもらう
     if (makesPaper && trimUnsupported(settings.printTarget, settings.trim)) {
-      const t = TRIM_SIZES[settings.trim];
+      const t = trimSizeOf(settings.printTarget, settings.trim);
       list.push({
-        text: `${t.label.replace(/\s+\d+×\d+$/, '')}は${PRINT_TARGETS[settings.printTarget].label}では使えません。判型を選び直してください`,
+        text: `${trimNameOf(t)}は${PRINT_TARGETS[settings.printTarget].label}では使えません。判型を選び直してください`,
         goto: { label: '→ 本のかたちを決める', run: () => setStep('shape') },
       });
     }
@@ -2593,7 +2595,8 @@ export function App() {
    * それを転記されてしまう(「全面 2,187×3,111px」を代替テキストに転記した事故と同じ構図)。
    */
   const specs = useMemo<Spec[]>(() => {
-    const trim = TRIM_SIZES[settings.trim] ?? TRIM_SIZES.bunko;
+    // 判型の寸法は出し先で変わる(KDP の文庫は 105×153・A4 は 210×296.9。2026-12-10)
+    const trim = trimSizeOf(settings.printTarget, settings.trim);
     // 用紙が刷り色と食い違って保存されていることがあるので、表紙エディタと同じ規則で丸める
     const papers = papersFor(settings.ink);
     const paper = papers.includes(cover.paper) ? cover.paper : papers[0];
@@ -2705,7 +2708,7 @@ export function App() {
           title: manuscript.title,
           bookId: settings.bookId,
           trim: settings.trim,
-          trimName: trim.label.replace(/\s+\d+×\d+$/, ''),
+          trimName: trimNameOf(trim),
           trimMm: { w: trim.w, h: trim.h },
           writingMode: settings.writingMode,
           binding: saddleOn ? 'saddle' : 'perfect',
@@ -2741,8 +2744,8 @@ export function App() {
       : [
         {
           label: profile.specLabels?.trim ?? '判型（トリムサイズ）',
-          value: `${trim.w} × ${trim.h} mm`,
-          note: `${trim.label.replace(/\s+\d+×\d+$/, '')}・${
+          value: trim.entry ?? `${trimDimsOf(trim).replace('×', ' × ')} mm`,
+          note: `${trimNameOf(trim)}・${
             settings.writingMode === 'vertical' ? '縦書き（右綴じ）' : '横書き（左綴じ）'
           }`,
         },
@@ -3417,7 +3420,7 @@ export function App() {
           settings={settings}
           layout={layout}
           chapters={manuscript.chapters}
-          trimLabel={(TRIM_SIZES[settings.trim] ?? TRIM_SIZES.bunko).label}
+          trimLabel={trimSizeOf(settings.printTarget, settings.trim).label}
           totalChars={totalChars}
           pageCount={pageCount}
           estPages={estPages}

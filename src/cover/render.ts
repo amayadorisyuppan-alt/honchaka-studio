@@ -5,6 +5,7 @@
 import {
   COVER_FONTS,
   COVER_SAFE_MM,
+  coverBarcodeBox,
   coverFrontTextOn,
   EBOOK_COVER_PX,
   fitSpine,
@@ -1127,7 +1128,8 @@ export function renderPaperCover(
   const blurbTop = pad4 + H * 0.06;
   const blurbLeft = backX + pad4;
   const blurbW = backW - pad4 * 2;
-  // バーコード領域は表4の右下。あらすじはここへ食い込ませない。
+  // バーコード領域は表4の背に近い下の角(左綴じは右下・右綴じは左下。coverBarcodeBox)。
+  // あらすじは高さだけで止めるので、どちらの角でも同じ(横は表4の全幅ぶん手前で止まる)。
   // **会社が自動でバーコードを刷るときだけ**空ける(layout.barcode。KDP は 50×30mm)。
   // 空けない会社では、あらすじが安全領域の下端まで使える
   const barcode = layout.barcode;
@@ -1188,14 +1190,16 @@ export function renderPaperCover(
   // 個人出版では発行所を持たないことが多く、発行者に自分の名前を入れると
   // 著者名が2度出ているようにしか見えないため。発行所は奥付だけに載せる
 
-  // 会社がバーコードを自動で刷る領域(KDP は約50×30mm)。表4の右下に取る。
+  // 会社がバーコードを自動で刷る領域(KDP は約50×30mm)。表4の背に近い下の角に取る
+  // (左綴じは右下・右綴じは左下。位置は coverBarcodeBox。2026-10-21 修正リスト 56)。
   // 画面では目印として薄く示すが、書き出しには入れない
   // (実際のバーコード位置とわずかにずれると仮はめの枠だけが残って見苦しいため)
-  if (!input.forExport && barcode) {
+  const box = coverBarcodeBox(layout);
+  if (!input.forExport && barcode && box) {
     const bcW = x(barcode.w);
     const bcH = x(barcode.h);
-    const bcX = backX + backW - safe - bcW;
-    const bcY = H - safe - bcH;
+    const bcX = x(box.x0);
+    const bcY = x(box.y0);
     ctx.save();
     ctx.fillStyle = '#ffffff';
     ctx.globalAlpha = 0.55;
@@ -1207,8 +1211,17 @@ export function renderPaperCover(
     ctx.strokeRect(bcX, bcY, bcW, bcH);
     ctx.setLineDash([]);
     ctx.fillStyle = '#555555';
-    ctx.font = `${bodySize * 0.85}px ${GOTHIC}`;
-    ctx.fillText('バーコード領域(出力には含まれません)', bcX + x(3), bcY + bcH / 2);
+    // 札の字は枠からはみ出さない大きさまで縮める(大きい判型では背の側へ食い込んでいた)
+    const label = 'バーコード領域(出力には含まれません)';
+    let labelSize = bodySize * 0.85;
+    ctx.font = `${labelSize}px ${GOTHIC}`;
+    const labelW = ctx.measureText(label).width;
+    const labelMax = bcW - x(6);
+    if (labelW > labelMax && labelW > 0) {
+      labelSize *= labelMax / labelW;
+      ctx.font = `${labelSize}px ${GOTHIC}`;
+    }
+    ctx.fillText(label, bcX + x(3), bcY + bcH / 2);
     ctx.restore();
   }
 

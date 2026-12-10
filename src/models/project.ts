@@ -2,6 +2,7 @@
 // 既定値の根拠は docs/typesetting-rules.md v0.2(§1.3 判型別既定値)。
 
 import { EDITION } from '../edition';
+import { kdpCustomMm } from '../press/kdpSpec';
 import { bleedSidesText, fmtMm, type Bleed4 } from './bleedText';
 
 // 塗り足しの形と文は、版の部品からも使うので葉のモジュール(./bleedText)に置いてある。ここからも同じ名前で書き出す
@@ -288,7 +289,7 @@ export const EPUB_TARGETS: Record<EpubTarget, { label: string; hint: string }> =
  * 紙の出し先(刷ってもらう会社)。**会社ごとの決まりは、ここの1件にまとめて持つ。**
  *
  * KDP は「79ページより多い本にだけ背文字を刷る」「背の縁から 1.6mm 空ける」
- * 「表4の右下にバーコードを自動で刷る」を課している。どれも**KDP の数字**であって、
+ * 「表4の背に近い下の角(左綴じは右下・右綴じは左下)にバーコードを自動で刷る」を課している。どれも**KDP の数字**であって、
  * よその印刷所の数字ではない(2026-08-20 ユーザー指摘「KDP以外で印刷する場合は、
  * こんなに背文字が細くなる理由はなくなる」)。
  *
@@ -362,7 +363,8 @@ export interface PrintTargetProfile {
    */
   minPages?: number;
   /**
-   * 表4の右下に空けておくバーコードの場所(mm)。**会社が自動で刷るときだけ**持つ。
+   * 表4の背に近い下の角(左綴じは右下・右綴じは左下)に空けておくバーコードの大きさ(mm)。
+   * 位置は models/cover.ts の coverBarcodeBox が決める。**会社が自動で刷るときだけ**持つ。
    * 省いた会社では、あらすじが表4の下端まで使える
    */
   barcodeMm?: { w: number; h: number };
@@ -422,6 +424,11 @@ export interface PrintTargetProfile {
   asksPrinterSpine: boolean;
   /** この会社が受け付けない判型。選べなくする。すでにその判型の本は、黙って変えず、入稿前チェックで言う */
   unsupportedTrims?: TrimId[];
+  /**
+   * この会社では寸法が違う判型(呼び名ごと差し替える)。読むのは trimSizeOf だけ。
+   * KDP は文庫 105×148(A6)を刷れない(高さが下限 152.4mm 未満)ので、文庫と A4 を KDP の寸法にする(2026-12-10)
+   */
+  trimSizes?: Partial<Record<TrimId, Omit<TrimSize, 'id'>>>;
   /**
    * 中綴じの決まり。**欄を持つ出し先だけが、中綴じを選べる**(bindingOf)。KDP は中綴じが無いので持たない
    * (綴じ方を選んでいる本を KDP に切り替えても、選びは消さない。KDP のあいだは無線として組む)
@@ -578,6 +585,12 @@ export const PRINT_TARGETS: Record<PrintTarget, PrintTargetProfile> = {
     minPages: 24,
     // KDP がバーコードを自動で刷る場所。2 × 1.2 インチを丸めて取っている(cover/render.ts)
     barcodeMm: { w: 50, h: 30 },
+    // KDP は文庫 105×148 を刷れない(高さが下限 152.4mm 未満。2026-12 のイベントで分かった)。
+    // 文庫はカスタム判型 105×153(KDP の中では 104.9×152.91)、A4 は KDP の一覧の 210×296.9(2026-12-10)
+    trimSizes: {
+      bunko: { label: '文庫 105×153', w: kdpCustomMm(105), h: kdpCustomMm(153), entry: 'カスタム判型　幅 105・高さ 153（ミリメーター）' },
+      a4: { label: 'A4 210×296.9', w: 210, h: 296.9 },
+    },
     specsTitle: 'KDP の入稿画面で選ぶ値',
     specsLead: 'Amazon KDP に入稿するとき、あちらの画面で自分で選ぶ値です。ここを見ながら写してください（間違えるとエラーになります）。',
     inkPaperLabel: 'インクと用紙のタイプ',
@@ -676,6 +689,8 @@ export interface TrimSize {
   /** 仕上がり寸法 mm */
   w: number;
   h: number;
+  /** 入稿の画面で選ぶ・入れる値(省くと「w × h mm」)。KDP の文庫はカスタム判型なので、入れ方を言う */
+  entry?: string;
 }
 
 export const TRIM_SIZES: Record<TrimId, TrimSize> = {
@@ -687,6 +702,26 @@ export const TRIM_SIZES: Record<TrimId, TrimSize> = {
   b5: { id: 'b5', label: 'B5 182×257', w: 182, h: 257 },
   a4: { id: 'a4', label: 'A4 210×297', w: 210, h: 297 },
 };
+
+/**
+ * **その出し先での判型の寸法。** 組版・表紙・控え・判型の欄はみなこれを読む(2026-12-10)。
+ * 出し先が trimSizes を持たない判型は TRIM_SIZES のまま。知らない判型は文庫
+ */
+export function trimSizeOf(target: PrintTarget | undefined, trim: TrimId): TrimSize {
+  const base = TRIM_SIZES[trim] ?? TRIM_SIZES.bunko;
+  const own = target ? PRINT_TARGETS[target]?.trimSizes?.[base.id] : undefined;
+  return own ? { ...own, id: base.id } : base;
+}
+
+/** 判型の呼び名から寸法を外した名前(「文庫（A6） 105×148」→「文庫（A6）」・「A4 210×296.9」→「A4」) */
+export function trimNameOf(t: TrimSize): string {
+  return t.label.replace(/\s+[\d.]+×[\d.]+$/, '');
+}
+
+/** 判型の呼び名の寸法(「105×153」)。画面に出す寸法はこれ(w・h は KDP の丸めで 104.902 などになることがある) */
+export function trimDimsOf(t: TrimSize): string {
+  return t.label.match(/[\d.]+×[\d.]+$/)?.[0] ?? `${t.w}×${t.h}`;
+}
 
 /**
  * 挿絵ページ(章と章の間に挟む1枚絵)。

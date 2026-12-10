@@ -5,7 +5,8 @@
 import type { Bleed4, MarginMins, PlateSize, ProjectSettings, WritingMode } from '../models/project';
 import {
   PRINT_TARGETS,
-  TRIM_SIZES,
+  trimNameOf,
+  trimSizeOf,
   bindingOf,
   bleedOf,
   bleedSidesText,
@@ -111,8 +112,8 @@ export function printRulesResult(
   pages: number,
   known: boolean,
 ): { kind: 'kdp' | 'fixed' | 'rules' | 'unset'; main: string; extra: string[] } {
-  const trim = TRIM_SIZES[s.trim] ?? TRIM_SIZES.bunko;
-  const trimName = trim.label.replace(/[\s(（].*$/, '');
+  const trim = trimSizeOf(s.printTarget, s.trim);
+  const trimName = trimNameOf(trim).replace(/[(（].*$/, '');
   const pageText = known ? `${pages}ページ` : `仮に${pages}ページ`;
   const need = gutterNeedMm(pages, s);
   const floor = gutterFloorMm(pages, s);
@@ -301,7 +302,7 @@ export function computeLayout(s: ProjectSettings): PageLayout {
 }
 
 function computeLayoutBase(s: ProjectSettings): PageLayout {
-  const trim = TRIM_SIZES[s.trim] ?? TRIM_SIZES.bunko;
+  const trim = trimSizeOf(s.printTarget, s.trim);
   const charMm = s.fontPt * PT_TO_MM;
   const lineMm = s.lineFeedPt * PT_TO_MM;
   const gutter = Math.max(s.margins.gutter, gutterNeedMm(s.estimatedPages, s));

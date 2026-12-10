@@ -5,7 +5,7 @@
 //   背幅 = ページ数 × 用紙の厚み
 // 電子書籍の表紙は表1だけの画像(1600×2560px 推奨・RGB)。
 
-import { PRINT_TARGETS, TRIM_SIZES, spineInsetOf, type Binding, type PrinterPaper, type PrintTarget, type TrimId } from './project';
+import { PRINT_TARGETS, trimSizeOf, spineInsetOf, type Binding, type PrinterPaper, type PrintTarget, type TrimId } from './project';
 
 /**
  * 用紙の種類と1ページあたりの厚み(mm)。KDP 規定。
@@ -15,6 +15,8 @@ import { PRINT_TARGETS, TRIM_SIZES, spineInsetOf, type Binding, type PrinterPape
 export const PAPER_TYPES = {
   white: { label: '白色用紙', mmPerPage: 0.0572, ink: 'mono' },
   cream: { label: 'クリーム色用紙', mmPerPage: 0.0635, ink: 'mono' },
+  // KDP の白黒の3つ目の用紙(2026-12-10 に表紙計算ツールで確かめた。0.00235 インチ/ページ。200 ページで 11.94mm)
+  groundwood: { label: '砕木パルプ紙', mmPerPage: 0.0597, ink: 'mono' },
   colorPremium: { label: 'プレミアムカラー', mmPerPage: 0.0596, ink: 'color' },
   colorStandard: { label: '標準カラー', mmPerPage: 0.0572, ink: 'color' },
 } as const;
@@ -484,7 +486,8 @@ export interface CoverLayout {
    */
   saddle?: true;
   /**
-   * 表4の右下に空けておくバーコードの場所(mm)。**会社が自動で刷るときだけ**入る(KDP)。
+   * 表4の背に近い下の角(左綴じは右下・右綴じは左下)に空けておくバーコードの大きさ(mm)。
+   * **会社が自動で刷るときだけ**入る(KDP)。位置は coverBarcodeBox が決める(2026-10-21 修正リスト 56)。
    * null なら空けない(あらすじが表4の下端まで使える)。会社ごとの値は PRINT_TARGETS
    */
   barcode: { w: number; h: number } | null;
@@ -601,7 +604,8 @@ export function computeCoverLayout(
     papers?: PrinterPaperChoice;
   } = {},
 ): CoverLayout {
-  const t = TRIM_SIZES[trim] ?? TRIM_SIZES.bunko;
+  // 判型の寸法は出し先で変わる(KDP の文庫は 105×153。2026-12-10)。出し先が無ければ KDP
+  const t = trimSizeOf(print.target ?? 'kdp', trim);
   const b =
     typeof print.bleedMm === 'number' && Number.isFinite(print.bleedMm) && print.bleedMm >= 0
       ? print.bleedMm
@@ -636,6 +640,38 @@ export function computeCoverLayout(
     barcode: PRINT_TARGETS[print.target ?? 'kdp']?.barcodeMm ?? null,
     rightBound,
   };
+}
+
+/** バーコード用に空ける場所(mm。塗り足しを含む表紙の座標) */
+export interface CoverBarcodeBox {
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+  /** 表4のどちらの下の角か(背に近い側) */
+  corner: 'left' | 'right';
+}
+
+/**
+ * 表4でバーコードを空ける場所。**画面の点線枠も案内の文も、これ1つを見る**(2026-10-21 修正リスト 56。1.2.5 で本番へ)。
+ *
+ * KDP のバーコードは**背に近い側の下の角**に入る。左綴じ(表4|背|表1)は表4の右下、
+ * 右綴じ(表1|背|表4)は表4の左下。以前は綴じ方向を見ず、いつも右端に取っていた(右綴じでは小口側で誤り)。
+ * - 下端: 断裁線から 塗り足し＋6.4mm(KDP は断裁線から 6.35mm 以上あけろと言っている)
+ * - 背側: 折り目から 6.4mm。**背の側に塗り足しは無い**ので、塗り足しは足さない(KDP は折り目から 6.35mm 以上)
+ * 大きさは layout.barcode のまま。出し先が自動で刷らないとき(barcode が null)は null。
+ * CoverLayout には足さない(layout-matrix が JSON 全体の指紋を取っているため)
+ */
+export function coverBarcodeBox(
+  layout: Pick<CoverLayout, 'barcode' | 'back' | 'bleed' | 'totalH' | 'rightBound'>,
+): CoverBarcodeBox | null {
+  const bc = layout.barcode;
+  if (!bc) return null;
+  const corner = layout.rightBound ? 'left' : 'right';
+  // 表4の背側の端は 左綴じなら back.x1・右綴じなら back.x0(どちらも背の折り目の線)
+  const x0 = corner === 'right' ? layout.back.x1 - COVER_SAFE_MM - bc.w : layout.back.x0 + COVER_SAFE_MM;
+  const y1 = layout.totalH - (layout.bleed + COVER_SAFE_MM);
+  return { x0, x1: x0 + bc.w, y0: y1 - bc.h, y1, corner };
 }
 
 /**

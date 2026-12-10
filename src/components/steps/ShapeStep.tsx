@@ -21,6 +21,8 @@ import {
   PRINT_TARGETS,
   SPINE_INSET_LIMIT,
   TRIM_SIZES,
+  trimNameOf,
+  trimSizeOf,
   bindingOf,
   offersSaddle,
   outputsOf,
@@ -271,7 +273,9 @@ export function ShapeStep({
         >
           {/* 出し先が受け付けない判型(unsupportedTrims)は選べなくする。すでにその判型の本は、
               黙って変えず、残したまま「使えません」と言う(選び直すのは利用者) */}
-          {Object.values(TRIM_SIZES).map((t) => {
+          {/* 寸法は出し先ごと(KDP の文庫は 105×153・A4 は 210×296.9。2026-12-10) */}
+          {Object.values(TRIM_SIZES).map(({ id }) => {
+            const t = trimSizeOf(settings.printTarget, id);
             const bad = trimUnsupported(settings.printTarget, t.id);
             return (
               <option key={t.id} value={t.id} disabled={bad}>
@@ -284,7 +288,7 @@ export function ShapeStep({
       )}
       {out.paper && trimBad && (
         <p className="warn">
-          {TRIM_SIZES[settings.trim].label.replace(/\s+\d+×\d+$/, '')}は{printProfile.label}では使えません。
+          {trimNameOf(trimSizeOf(settings.printTarget, settings.trim))}は{printProfile.label}では使えません。
           ほかの判型を選び直してください（選ぶと、文字サイズと余白がその判型の既定値に戻ります）
         </p>
       )}

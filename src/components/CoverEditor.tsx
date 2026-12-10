@@ -10,6 +10,7 @@ import {
   swapCoverModeLook,
   coverFrontTextOn,
   COVER_SAFE_MM,
+  coverBarcodeBox,
   SPINE_MIN_PT,
   type CoverAnchor,
   type CoverBackground,
@@ -305,6 +306,8 @@ export const CoverEditor = forwardRef<CoverEditorHandle, Props>(function CoverEd
     [trim, pages, paper, writingMode, printTarget, spineInsetMm, settings.spineMmFromPrinter, bleedMm, binding, settings.printerBodyPaper, settings.printerCoverPaper],
   );
   const saddle = binding === 'saddle';
+  /** バーコード用に空ける場所。案内の文の左右はこの隅(背に近い側)で決まる(2026-10-21 修正リスト 56) */
+  const barcodeBox = coverBarcodeBox(layout);
   /** 出し先の絵の細かさの目安(ppi)。表紙の「必要な大きさ」・書き出しの画素・細かさの知らせの基準 */
   const imagePpi = PRINT_TARGETS[printTarget].imagePpi;
   /**
@@ -1138,9 +1141,9 @@ export const CoverEditor = forwardRef<CoverEditorHandle, Props>(function CoverEd
         {/* 空けるのは会社がバーコードを自動で刷るときだけ(layout.barcode。KDP)。
             その他の印刷所を選んだ人に KDP の話をしない(2026-09-23 ユーザー要望
             「自分に該当するものだけしか出てこない」) */}
-        {layout.barcode ? (
+        {barcodeBox ? (
           <p className="hint">
-            表4の右下はバーコード用に空けてあります（{PRINT_TARGETS[printTarget].label}
+            表4の{barcodeBox.corner === 'left' ? '左' : '右'}下はバーコード用に空けてあります（{PRINT_TARGETS[printTarget].label}
             が自動で配置します）。プレビューの点線枠は出力には含まれません
           </p>
         ) : (
