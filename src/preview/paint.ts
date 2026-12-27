@@ -120,11 +120,13 @@ import {
   plateGutterBoxOf,
   plateImgBox,
   platePageRules,
+  plateShiftPageRules,
   titleHorizontalDecls,
   titlepageFontDecls,
   toGray,
   withAlpha,
 } from '../typeset/css';
+import { withSideDots } from '../typeset/sideDots';
 
 /** 組版の CSS(css.ts の mm)と同じ書き方の mm */
 const mmOf = (v: number) => `${+v.toFixed(3)}mm`;
@@ -538,6 +540,11 @@ export function previewPaintCss(s: ProjectSettings): string {
           `${sel} { width: ${mmOf(l.paperW)} !important; height: ${mmOf(l.paperH)} !important; max-width: none !important; max-height: none !important; object-fit: cover !important; }`,
         );
       } else {
+        // 余白すこしは、仕上がり線から測った箱の真ん中へ寄せる(紙の刷る直前の規則と同じ。2026-12-25)。全面で組んであるので、箱を番号で指す
+        if (p.size === 'wide') {
+          const shift = plateShiftPageRules(l, page, `div.plate[data-plate="${cssId(p.id)}"]`);
+          if (shift) rules.push(shift);
+        }
         const box = plateImgBox(l, p.size as 'wide' | 'narrow');
         rules.push(
           `${sel} { width: auto !important; height: auto !important; max-width: ${mmOf(box.maxW)} !important; max-height: ${mmOf(box.maxH)} !important; object-fit: fill !important; }`,
@@ -545,6 +552,11 @@ export function previewPaintCss(s: ProjectSettings): string {
       }
     }
   }
+
+  // 余白すこしのまま組んである箱(章の途中の 1ページの絵)も、仕上がりの箱の真ん中へ寄せる
+  // (紙の刷る直前の規則と同じもの。2026-12-25。全面で組んだ箱には class が無いので当たらない。上の番号の規則が受け持つ)
+  const wideShift = plateShiftPageRules(computeLayout(s), page);
+  if (wideShift) rules.push(wideShift);
 
   // ---- 奥付・著者紹介の色 ----
   const matter = (sel: string, hsel: string, m: MatterType | undefined) => {
@@ -556,5 +568,5 @@ export function previewPaintCss(s: ProjectSettings): string {
   matter('.colophon-box', '.colophon-box h1', s.colophonType);
   matter('.profile-box', '.profile-box h2', s.profileType);
 
-  return rules.join('\n');
+  return withSideDots(rules.join('\n'));
 }

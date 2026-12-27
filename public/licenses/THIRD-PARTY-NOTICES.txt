@@ -737,6 +737,10 @@ Zen Old Mincho
   (https://github.com/googlefonts/zen-oldmincho)
   全文: licenses/fonts/zen-old-mincho-OFL.txt
 
+  （Zen Kaku Gothic New・Zen Maru Gothic・Zen Old Mincho は、縦書きの「…」「‥」が列の中央に
+   出るよう、欧文と記号のファイルに、この2字の縦書き用の形を足した改変版をあわせて同梱しています。
+   ほかの字形・字幅・書体名は元のままで、ライセンスは元と同じ SIL Open Font License 1.1 です）
+
 源暎こぶり明朝 (GenEi Koburi Mincho)
   Copyright (c) 2017-2018, おたもん (http://okoneya.jp/font/),
   with Reserved Font Name '源暎'.

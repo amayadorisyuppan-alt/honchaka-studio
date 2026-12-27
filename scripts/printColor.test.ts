@@ -1,5 +1,5 @@
 // 絵ごとの刷り色(修正リストの 4-1・4-6。2026-10-12 1.1.0)の検査。src/models/printColor.ts
-// - 白黒の本は、挿絵ページと章の途中の絵をすべて写しにする(背景は合成で灰色にしているので写しにしない)
+// - 白黒の本は、挿絵ページと章の途中の絵をすべて写しにする。背景は、下見では替えず(合成で灰色)、紙の書き出しだけ写しにする(2026-12-25 KDP の監査)
 // - カラーの本は、白黒で刷る印のある絵だけ(背景は本文の地を継いでいる面にも効く)
 // - 差し替えるものが無ければ、同じ参照を返す(組版の useMemo が組み直さない)
 // - 白黒に見える絵・ごく淡い色の絵の判定と、行の鍵
@@ -10,7 +10,11 @@
 // 終了コード 0 = 全部通った / 1 = 落ちた。
 import { defaultSettings } from '../src/models/project';
 import type { Manuscript, ProjectSettings } from '../src/models/project';
-import { colorLookOf, colorLookRows, grayCopySources, withGrayCopies } from '../src/models/printColor';
+import { colorLookOf, colorLookRows, grayCopySources, grayGroundSources, isGrayGround, withGrayCopies } from '../src/models/printColor';
+import { computeLayout } from '../src/typeset/grid';
+import { manuscriptHtml } from '../src/typeset/html';
+import { bgBlendValue } from '../src/typeset/css';
+import { GRAY_WEIGHTS } from '../src/images/grayCopy';
 
 let failed = 0;
 let passed = 0;
@@ -91,6 +95,61 @@ const rows = colorLookRows(color, ms, (src) => (src === A ? { mean: 0.5, p999: 6
 ok(j([...rows.entries()].sort()) === j([['bg:body', 'pale'], ['bg:title', 'gray'], ['plate:p1', 'gray']].sort()), '行の鍵(plate:id・bg:面)', j([...rows.entries()]));
 ok(colorLookRows(mono, ms, () => ({ mean: 0.5, p999: 6 })).size === 0, '白黒の本では知らせない');
 ok(colorLookRows(colorMono, msMono, () => ({ mean: 0.5, p999: 6 })).size === 0, '白黒で刷る印のある絵は知らせない');
+
+// ---- 白黒の本の背景(2026-12-25 KDP の監査。PDF の中の背景の絵がカラーのまま残っていた) ----
+{
+  const pic = (name: string) => `data:image/jpeg;base64,${name}`;
+  const book = {
+    ...defaultSettings(),
+    ink: 'mono',
+    bodyBg: pic('BODY'),
+    titleBg: { src: pic('TITLE') },
+    tocBg: { src: pic('TOC') },
+    colophonBg: { src: pic('COLO') },
+    chapterBg: { 0: { src: pic('CHAP') } },
+    columnPages: [{ id: 'c1', title: 'コ', text: 'x', beforeChapter: 1, bg: { src: pic('COLU') } }],
+    plates: [{ id: 'p1', src: A, beforeChapter: 0, size: 'wide' }],
+  } as unknown as ProjectSettings;
+  const words = {
+    title: 't',
+    author: 'a',
+    publisher: '',
+    chapters: [
+      { title: '一', blocks: [{ type: 'p', text: 'x' }, { type: 'image', src: B }, { type: 'p', text: 'y' }] },
+      { title: '二', blocks: [{ type: 'p', text: 'z' }] },
+    ],
+  } as unknown as Manuscript;
+  const FACES = ['BODY', 'TITLE', 'TOC', 'COLO', 'CHAP', 'COLU'];
+  ok(j(grayGroundSources(book).sort()) === j(FACES.map(pic).sort()), '白黒の本の背景: 写しが要る絵は、背景を敷ける面ぜんぶ', j(grayGroundSources(book)));
+  ok(grayGroundSources({ ...book, ink: 'color' }).length === 0, '白黒の本の背景: カラーの本では空');
+  const groundCopy = (src: string) => `blob:ground-${src.slice(src.lastIndexOf(',') + 1)}`;
+  const paper = withGrayCopies(book, words, gray, groundCopy);
+  const left = j([paper.settings, paper.manuscript]);
+  ok(FACES.every((n) => !left.includes(j(pic(n)))), '紙の書き出し: どの面の背景も写しに替わる', FACES.filter((n) => left.includes(j(pic(n)))).join());
+  ok(FACES.every((n) => left.includes(`blob:ground-${n}#`)), '紙の書き出し: 背景は背景の写し(挿絵の写しとは式が違う)');
+  ok(paper.settings.plates?.[0].src === gray(A) && (paper.manuscript.chapters[0].blocks[1] as { src: string }).src === gray(B), '紙の書き出し: 挿絵は挿絵の写しのまま');
+  ok(book.bodyBg === pic('BODY') && book.titleBg?.src === pic('TITLE') && j(words).includes(B), '紙の書き出し: 元の設定と原稿は書き換えない');
+  // 組版の HTML と、刷る直前の規則に、合成が残らない
+  const css = (s: ProjectSettings, m: Manuscript) =>
+    [manuscriptHtml(m, s, '')].join('\n');
+  const after = css(paper.settings, paper.manuscript);
+  ok(!/background-blend-mode:[^;]*luminosity/.test(after), '紙の書き出し: 組版と刷る直前の規則に、灰色に見せる合成が残らない', (/background-blend-mode:[^;]*luminosity/.exec(after) ?? [''])[0]);
+  ok(FACES.filter((n) => after.includes(`blob:ground-${n}#`)).length >= 5, '紙の書き出し: 組版に写しの絵が入る', FACES.filter((n) => !after.includes(`blob:ground-${n}#`)).join());
+  const before = css(book, words);
+  ok(/background-blend-mode:[^;]*luminosity/.test(before), '下見(写しを渡さない): 今までどおり合成で灰色');
+  // 写しを作れなかった絵だけは、合成のまま(色が出ない)
+  const partly = withGrayCopies(book, words, gray, (src) => (src === pic('TITLE') ? undefined : groundCopy(src)));
+  ok(partly.settings.titleBg?.src === pic('TITLE') && isGrayGround(partly.settings.bodyBg), '写しを作れなかった絵は、その面だけ元の絵のまま');
+  ok(bgBlendValue(true, partly.settings.titleBg?.src).includes('luminosity') && bgBlendValue(true, partly.settings.bodyBg) === 'normal', '写しを作れなかった絵には合成が掛かり、写しには掛からない');
+  ok(bgBlendValue(false, book.bodyBg) === 'normal' && bgBlendValue(true, undefined) === 'normal', 'カラーの本・絵の無い面には掛からない(今までどおり)');
+  // カラーの本は、背景の写しを渡しても 1 つも変わらない
+  const c = { ...book, ink: 'color' } as ProjectSettings;
+  const cp = withGrayCopies(c, words, gray, groundCopy);
+  ok(cp.settings === c && cp.manuscript === words, 'カラーの本: 背景の写しを渡しても同じ参照');
+  // 濃さの式は、合成(luminosity)の重み。足して 1(白は白のまま)
+  const w = GRAY_WEIGHTS.ground;
+  ok(w[0] === 0.3 && w[1] === 0.59 && w[2] === 0.11 && Math.abs(GRAY_WEIGHTS.image.reduce((x, y) => x + y, 0) - 1) < 1e-9, '背景の写しの濃さは、下見の合成と同じ式', j(GRAY_WEIGHTS));
+}
 
 console.log(`\n${passed} ok / ${failed} NG`);
 process.exit(failed ? 1 : 0);

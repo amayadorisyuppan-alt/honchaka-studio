@@ -6,6 +6,7 @@
 // 電子書籍の表紙は表1だけの画像(1600×2560px 推奨・RGB)。
 
 import { PRINT_TARGETS, trimSizeOf, spineInsetOf, type Binding, type PrinterPaper, type PrintTarget, type TrimId } from './project';
+import { kdpPageRange } from '../press/kdpSpec';
 
 /**
  * 用紙の種類と1ページあたりの厚み(mm)。KDP 規定。
@@ -28,6 +29,41 @@ export function papersFor(ink: 'mono' | 'color'): PaperType[] {
 }
 
 /**
+ * KDP で断られる判型・用紙・ページ数の組み合わせの知らせ(入稿前チェックの行)。**無ければ空。**(1.4.0 の 2026-12-20 の直しを 1.2.6 へ)
+ * 決まりは press/kdpSpec.ts の KDP_PAGE_RANGE(KDP ヘルプ「印刷オプション」の判型の表)。
+ *   - A4 は標準カラーを刷らない
+ *   - 24 ページより少ない本は、用紙を問わず 1 行(PRINT_TARGETS.kdp.minPages)
+ *   - 標準カラーは 72 ページから。プレミアムカラーなら 24 ページから刷れるので、それを言う
+ *   - 用紙ごとの上限(白 828 など。A4 は低い)。A4 はいちばん大きい判型なので「判型を大きく」は言わない
+ * 組み上がったページ数で見る(pages が 0 = まだ組んでいないときは、ページ数のことは言わない)
+ */
+export function kdpPageNotes(trim: TrimId, paper: PaperType, pages: number): string[] {
+  const label = PAPER_TYPES[paper]?.label ?? PAPER_TYPES.white.label;
+  const range = kdpPageRange(trim, paper);
+  if (!range) {
+    return ['KDP のペーパーバックは、A4 だと標準カラーで刷れません。用紙をプレミアムカラーにするか、判型を A4 以外にしてください'];
+  }
+  if (!(pages > 0)) return [];
+  const base = PRINT_TARGETS.kdp.minPages ?? 24;
+  if (pages < base) {
+    return [`KDP のペーパーバックは ${base}ページからです（いまは ${pages}ページ）。判型を小さくするか文字を大きくすると増えます`];
+  }
+  if (pages < range.min) {
+    return [
+      `KDP のペーパーバックは、${label}だと ${range.min}ページからです（いまは ${pages}ページ）。` +
+        `プレミアムカラーなら ${base}ページから刷れます`,
+    ];
+  }
+  if (pages > range.max) {
+    return [
+      `KDP のペーパーバックは、${label}だと ${range.max}ページまでです（いまは ${pages}ページ）。` +
+        (trim === 'a4' ? '文字を小さくすると減ります' : '判型を大きくするか文字を小さくすると減ります'),
+    ];
+  }
+  return [];
+}
+
+/**
  * 表紙の塗り足し(mm)。KDP は四方 3.2mm。表紙は必ず裁ち落としで作る。
  * **「その他の印刷所」は利用者の決めた幅(PrintRules.bleedMm)に変わる**(2026-10-01)ので、
  * 描画と寸法は定数を直に読まず `CoverLayout.bleed` を読む。これは省略したときの値(KDP)
@@ -47,6 +83,28 @@ export const mmToPx = (mm: number, dpi: number = COVER_DPI) => Math.round((mm * 
  * それより細かいとき(会社の imagePpi が 350 など)は、書き出す画素だけ増やす。300 以下の出し先は 1(従来のまま)
  */
 export const coverOutputScale = (imagePpi: number) => Math.max(1, imagePpi / COVER_DPI);
+
+/**
+ * 表4・背・表1の左右の端(描くときの座標 = 300dpi の画素)。**隣り合う面は、同じ端を分け合う。**(2026-12-25 KDP の監査)
+ *
+ * 前は背だけを「始まり＋背幅を画素にした幅」で塗っていた。mm から画素への四捨五入が面ごとに別々なので、
+ * 背の右の端と右の面の始まりが 1 画素ずれることがあり、**どの面にも塗られない(透明な)1 画素の列**が高さいっぱいに残った
+ * (新書・B5・A4 のページ数の 1〜4 割。新書・39 ページで確かめた)。背の右の端は、右の面の始まりをそのまま使う。
+ *
+ * scale は、キャンバスの画素 ÷ この座標(出し先が 300dpi より細かいときは 1 より大きい。coverOutputScale)。
+ * 端を**キャンバスの画素の切れ目**にそろえる(半端な所に来ると、境目の 1 列がどちらの面からも薄く塗られて、少し透ける)。1 のときは今までと同じ端
+ */
+export function coverFaceEdges(
+  layout: Pick<CoverLayout, 'back' | 'front' | 'rightBound'>,
+  scale = 1,
+): Record<'back' | 'spine' | 'front', { x0: number; x1: number }> {
+  const snap = (mm: number) => Math.round(mmToPx(mm) * scale) / scale;
+  const face = (a: { x0: number; x1: number }) => ({ x0: snap(a.x0), x1: snap(a.x1) });
+  const back = face(layout.back);
+  const front = face(layout.front);
+  const [left, right] = layout.rightBound ? [front, back] : [back, front];
+  return { back, spine: { x0: left.x1, x1: right.x0 }, front };
+}
 
 /**
  * 文字を絵の上で読ませるための下ごしらえ。
@@ -493,6 +551,12 @@ export interface CoverLayout {
   barcode: { w: number; h: number } | null;
   /** 右綴じ(縦組み)。表1が左、表4が右になる */
   rightBound: boolean;
+  /**
+   * **表紙の字をこれより小さくしない(pt)。**表1の著者名と、表4のあらすじ(cover/render.ts)。
+   * 出し先の表の minTextPt(KDP は 7。KDP ヘルプ「ペーパーバックの表紙の作成」に「文字の大きさは 7 ポイント以上とします」)。
+   * 下限の無い出し先では入れない(今までどおり縮める)。背文字は前から SPINE_MIN_PT(7pt)で止めている(2026-12-25 1.2.6)
+   */
+  minTextPt?: number;
 }
 
 /**
@@ -617,6 +681,7 @@ export function computeCoverLayout(
 
   const totalW = b + t.w + spine + t.w + b;
   const totalH = b + t.h + b;
+  const minTextPt = PRINT_TARGETS[target]?.minTextPt ?? 0;
 
   const left = { x0: 0, x1: b + t.w };
   const spineArea = { x0: b + t.w, x1: b + t.w + spine };
@@ -639,6 +704,7 @@ export function computeCoverLayout(
     ...(binding === 'saddle' ? { saddle: true as const } : {}),
     barcode: PRINT_TARGETS[print.target ?? 'kdp']?.barcodeMm ?? null,
     rightBound,
+    ...(minTextPt > 0 ? { minTextPt } : {}),
   };
 }
 
@@ -807,8 +873,12 @@ export function spineTextBox(
 export const SPINE_LEADING = 1.02;
 /** 書名と著者名・版元名のあいだ(書名の字1つぶん × この値) */
 export const SPINE_GAP = 1.4;
-/** 背に刷ってよい最小の文字(300dpi のピクセル)。7pt を下回るなら刷らずに切る */
-export const SPINE_MIN_PX = mmToPx(ptToMm(SPINE_MIN_PT));
+/**
+ * 背に刷ってよい最小の文字(300dpi のピクセル)。7pt を下回るなら刷らずに切る。
+ * **画素に丸めない**(2026-12-25 1.2.6)。前は mmToPx で 29.17 を 29 に丸め、下限まで縮んだ背文字が 6.96pt で刷られていた(KDP の 7pt を割る)。
+ * 描く側(cover/render.ts の paintSpine)は、表紙の寸法に当てた値を SpineFitInput.minPx で渡す
+ */
+export const SPINE_MIN_PX = (ptToMm(SPINE_MIN_PT) * COVER_DPI) / 25.4;
 /** 300dpi のピクセルを pt に直す(画面へ出すのは pt) */
 export const pxToPt = (px: number) => (px * 72) / COVER_DPI;
 
@@ -839,6 +909,11 @@ export interface SpineFitInput {
    * 渡さないときは「和文の字面はほぼ正方形」として字数から見積もる
    */
   measure?: (text: string, sizePx: number) => number;
+  /**
+   * 下限(7pt)の画素。描く側が表紙の寸法(mm)に当てて渡す(表紙の画素の数は丸めてあるので、300dpi で割った値だと 7pt にわずかに足りない)。
+   * 省くと SPINE_MIN_PX
+   */
+  minPx?: number;
 }
 
 export interface SpineFit {
@@ -891,7 +966,7 @@ export function fitSpine(input: SpineFitInput): SpineFit {
   const capPx = Math.max(0, widthPx) * SPINE_RATIO_CAP;
   // 背が細すぎて 7pt が入らない本では、**下限より背幅を優先する**(背から出さない)。
   // そもそも spineTextAllowed が false になるので、ここへは来ないはず
-  const minPx = Math.min(SPINE_MIN_PX, capPx);
+  const minPx = Math.min(input.minPx ?? SPINE_MIN_PX, capPx);
   const num = (v: number, or: number) => (Number.isFinite(v) && v > 0 ? v : or);
   const base: SpineTriple = {
     title: widthPx * ratio * num(scales.title, 1),

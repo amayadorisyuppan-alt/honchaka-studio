@@ -12,9 +12,12 @@
 //     表紙計算ツール(砕木パルプ紙。200 ページで 11.94mm)
 //   - バーコード: G201953020 の注(右から左に読む本は裏表紙の左下隅)・G5HDYGP4BXLX4RUW(端から 6.3mm 以上)
 //   - 用紙: 表紙計算ツールの「用紙タイプ」(白黒は 用紙(白)・用紙(クリーム)・砕木パルプ紙 の3つ)
+// 確かめ直した所(2026-12-20):
+//   - ページ数の範囲: G201834180 の判型の表(用紙ごと。A4 は標準カラー不可)→ KDP_PAGE_RANGE
+//   - 背文字: 80 ページから・背の縁から 1.6mm・7 ポイント以上(G201953020)。スタジオ側は models/cover.ts
 
 /** 確かめた日 */
-export const KDP_SPEC_CHECKED = '2026-12-10';
+export const KDP_SPEC_CHECKED = '2026-12-20';
 
 const IN = 25.4;
 
@@ -58,7 +61,35 @@ export const KDP_PAPER_IN_PER_PAGE = {
 export const KDP_SPINE_SAMPLES: readonly { paper: keyof typeof KDP_PAPER_IN_PER_PAGE; pages: number; mm: number }[] = [
   { paper: 'groundwood', pages: 200, mm: 11.94 },
   { paper: 'white', pages: 60, mm: 3.43 },
+  // 2026-12-20 表紙計算ツールで読んだ(右から左・ミリメーター)
+  { paper: 'white', pages: 100, mm: 5.72 },
+  { paper: 'cream', pages: 80, mm: 5.08 },
+  { paper: 'groundwood', pages: 300, mm: 17.91 },
+  { paper: 'colorPremium', pages: 96, mm: 5.72 },
+  { paper: 'colorStandard', pages: 120, mm: 6.86 },
 ];
+
+/**
+ * ペーパーバックのページ数の範囲(用紙ごと。[下限, 上限])。KDP ヘルプ「印刷オプション」G201834180 の判型の表(2026-12-20 に読んだ)。
+ * - 103×182・127×188・128×182・148×210・182×257 の行はどれも同じ値(common)
+ * - A4(21.0×29.7)だけ上限が低く、標準カラーは「利用不可」(null)。表紙計算ツールは A4 の標準カラーも計算するが、判型の表に従う
+ * - カスタム判型(スタジオの文庫 105×153)は表に行が無いので common で見る
+ * - 標準カラーだけ 72 ページから。ほかは 24 ページから(PRINT_TARGETS.kdp.minPages と同じ)
+ */
+export const KDP_PAGE_RANGE: Record<'common' | 'a4', Record<keyof typeof KDP_PAPER_IN_PER_PAGE, readonly [number, number] | null>> = {
+  common: { white: [24, 828], cream: [24, 776], groundwood: [24, 812], colorPremium: [24, 828], colorStandard: [72, 600] },
+  a4: { white: [24, 780], cream: [24, 730], groundwood: [24, 764], colorPremium: [24, 780], colorStandard: null },
+};
+
+/**
+ * その判型と用紙で KDP が刷れるページ数の範囲。**null は、その組み合わせを KDP が刷らない**(A4 の標準カラー)。
+ * trimId はスタジオの判型の id(models/project.ts の TrimId)。用紙の表に無い id は白色用紙として見る
+ */
+export function kdpPageRange(trimId: string, paper: string): { min: number; max: number } | null {
+  const row = trimId === 'a4' ? KDP_PAGE_RANGE.a4 : KDP_PAGE_RANGE.common;
+  const r = paper in row ? row[paper as keyof typeof KDP_PAPER_IN_PER_PAGE] : row.white;
+  return r ? { min: r[0], max: r[1] } : null;
+}
 
 /** 白黒の本で選べる用紙(表紙計算ツールの「用紙タイプ」の順) */
 export const KDP_MONO_PAPERS = ['white', 'cream', 'groundwood'] as const;

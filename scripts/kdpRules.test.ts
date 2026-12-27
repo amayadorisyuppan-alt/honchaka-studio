@@ -21,6 +21,7 @@ import {
   computeCoverLayout,
   coverBarcodeBox,
   coverSpineMm,
+  kdpPageNotes,
   papersFor,
   type PaperType,
 } from '../src/models/cover';
@@ -41,6 +42,7 @@ import {
   KDP_BARCODE,
   KDP_CUSTOM_RANGE_MM,
   KDP_MONO_PAPERS,
+  KDP_PAGE_RANGE,
   KDP_PAPER_IN_PER_PAGE,
   KDP_SPINE_SAMPLES,
   KDP_TRIM_LIST_MM,
@@ -170,6 +172,51 @@ for (const s of KDP_SPINE_SAMPLES) {
 {
   const def = HELP_GLOSSARY.find((g) => g.term.startsWith('判型'))?.def ?? '';
   ok(def.includes('105×153') && def.includes('210×296.9'), 'ヘルプの用語「判型」に KDP の文庫と A4 の寸法がある', def);
+}
+
+// ---------------------------------------------------------------------------
+// G. ページ数の範囲(2026-12-20)。KDP ヘルプ「印刷オプション」の判型の表: 用紙ごとの下限・上限、A4 は標準カラー不可
+// ---------------------------------------------------------------------------
+{
+  // 用紙の表の5つが、範囲の表の両方の行にある
+  for (const paper of Object.keys(PAPER_TYPES) as PaperType[]) {
+    ok(paper in KDP_PAGE_RANGE.common && paper in KDP_PAGE_RANGE.a4, `ページ数の範囲の表に ${paper} がある`);
+  }
+  // 標準カラーのほかは、下限が PRINT_TARGETS.kdp.minPages(24)と同じ
+  for (const [row, papers] of Object.entries(KDP_PAGE_RANGE)) {
+    for (const [paper, r] of Object.entries(papers)) {
+      if (!r) continue;
+      const want = paper === 'colorStandard' ? 72 : PRINT_TARGETS.kdp.minPages;
+      ok(r[0] === want, `${row} ${paper}: 下限は ${want}ページ`, String(r[0]));
+    }
+  }
+  const say = (trim: TrimId, paper: PaperType, pages: number) => kdpPageNotes(trim, paper, pages).join(' / ');
+  // 1. A4 は標準カラーを刷らない(ページ数を組む前から言う)。ほかの判型の標準カラーと、A4 のプレミアムカラーは言わない
+  ok(say('a4', 'colorStandard', 0).includes('A4 だと標準カラーで刷れません'), 'A4・標準カラーは、組む前から刷れないと言う', say('a4', 'colorStandard', 0));
+  ok(say('a4', 'colorPremium', 100) === '', 'A4・プレミアムカラー 100ページは何も言わない', say('a4', 'colorPremium', 100));
+  for (const trim of Object.keys(TRIM_SIZES) as TrimId[]) {
+    if (trim === 'a4') continue;
+    ok(say(trim, 'colorStandard', 100) === '', `${trim}・標準カラー 100ページは何も言わない`, say(trim, 'colorStandard', 100));
+  }
+  // 2. 標準カラーは 72 ページから。71 は言う・72 は言わない。プレミアムカラーなら 24 から刷れることも言う
+  ok(say('a5', 'colorStandard', 71).includes('標準カラーだと 72ページから') && say('a5', 'colorStandard', 71).includes('プレミアムカラーなら 24ページから'), 'A5・標準カラー 71ページは 72ページからと言う', say('a5', 'colorStandard', 71));
+  ok(say('a5', 'colorStandard', 72) === '', 'A5・標準カラー 72ページは何も言わない');
+  ok(say('bunko', 'colorStandard', 40).includes('72ページから'), '文庫(カスタム判型)・標準カラー 40ページも 72ページからと言う');
+  // 24 ページより少ない本は、用紙を問わず前からの1行だけ(2つ重ねて言わない)
+  ok(kdpPageNotes('a5', 'colorStandard', 20).length === 1 && say('a5', 'colorStandard', 20).includes('24ページから'), '20ページの本は 24ページからの1行だけ', say('a5', 'colorStandard', 20));
+  ok(say('a5', 'white', 23).includes('24ページから') && say('a5', 'white', 24) === '', '白色用紙は 24ページから');
+  // 3. 上限。白 828・クリーム 776・砕木 812・標準カラー 600・プレミアム 828。A4 は 780・730・764・—・780
+  const tops: [TrimId, PaperType, number][] = [
+    ['a5', 'white', 828], ['a5', 'cream', 776], ['a5', 'groundwood', 812], ['a5', 'colorStandard', 600], ['a5', 'colorPremium', 828],
+    ['a4', 'white', 780], ['a4', 'cream', 730], ['a4', 'groundwood', 764], ['a4', 'colorPremium', 780],
+  ];
+  for (const [trim, paper, max] of tops) {
+    ok(say(trim, paper, max) === '' && say(trim, paper, max + 2).includes(`${max}ページまで`), `${trim}・${paper} は ${max}ページまで`, say(trim, paper, max + 2));
+  }
+  // A4 はいちばん大きい判型なので「判型を大きく」とは言わない
+  ok(!say('a4', 'white', 800).includes('判型を大きく'), 'A4 の上限の知らせは「判型を大きく」と言わない', say('a4', 'white', 800));
+  // まだ組んでいない(0 ページ)ときは、ページ数のことは言わない
+  ok(say('a5', 'colorStandard', 0) === '', '組む前はページ数のことを言わない');
 }
 
 console.log(`\n${passed} 通過 / ${failed} 失敗`);

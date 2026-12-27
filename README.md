@@ -124,7 +124,7 @@ README を実装より先に書いて事故ったので、**未実装のもの�
 | 脚注の体裁 | 記法は落とすが、注番号や傍注としては組まない(本文と同じ段落になる) |
 | ノンブル・柱の設定UI | 出力はされるが位置・内容は固定 |
 | カスタム判型 | プリセット7種のみ |
-| フォント同梱 | UI・プレビューは @fontsource の書体を npm から読む。**Noto Sans JP / Noto Serif JP だけは、輪郭の重なりを取り除いた写し(`src/fonts/noto/`・`scripts/build-noto-fonts.py`)を読む**(fontsource のままだと KDP の印刷で線の交わりが白く抜けた。2026-10-10 校正紙)。EPUB への埋め込みサブセットは未実装 |
+| フォント同梱 | UI・プレビューは @fontsource の書体を npm から読む。**Noto Sans JP / Noto Serif JP だけは、輪郭の重なりを取り除いた写し(`src/fonts/noto/`・`scripts/build-noto-fonts.py`)を読む**(fontsource のままだと KDP の印刷で線の交わりが白く抜けた。2026-10-10 校正紙)。**Zen の 3 書体は、欧文と記号のファイルだけ、縦書きで列の中央に出る「…」「‥」の形を足した写し(`src/fonts/side/`・`scripts/build-side-dots.py`)を重ねる**(元の点は字の下の線にあり、縦書きで左へ寄った)。EPUB への埋め込みサブセットは未実装 |
 | KPF 案内 | 未着手 |
 | 画像挿入UI / プロジェクト書き出し | 未着手(Phase 2) |
 | テスト | 自動テストなし。検証は HANDOVER の PDF 実測手順による |

@@ -34,16 +34,20 @@ import {
   COLPAGE_TITLE_GAP,
   COLPAGE_TITLE_LINE,
   COLPAGE_TITLE_SIZE,
-  PLATE_INSET,
   PT_TO_MM,
   chapterColumn,
   gutterFloorMm,
+  lineWeightPt,
+  nombrePt,
   plateInsetsMm,
+  plateShiftMm,
+  runningHeadPt,
   type PageLayout,
 } from './grid';
 import { assetUrl } from './blobUrl';
 import { spreadGeometry } from './spread';
 import { plainText } from '../models/inlineImages';
+import { isGrayGround } from '../models/printColor';
 
 const GOTHIC = HEADING_FONT_STACK;
 
@@ -145,19 +149,39 @@ export function plateGutterBoxOf(
   l: PageLayout,
   size: 'wide' | 'narrow',
 ): { ins: ReturnType<typeof plateInsetsMm>; boxW: number } | null {
+  // 余白すこしは、名前付きページでは組まない(2026-12-25)。箱は用紙の実寸のまま、絵を仕上がりの箱の真ん中へ寄せる(下の plateShiftPageRules)
+  if (size === 'wide') return null;
   const ins = plateInsetsMm(l, size);
   if (!(ins.gutter > ins.fore)) return null;
   return { ins, boxW: l.trimW - ins.fore - ins.gutter };
 }
 
 /**
+ * **余白すこしの絵を、仕上がり線から測った箱の真ん中へ寄せる規則**(2026-12-25)。組み上がった DOM に、ブラウザの CSS として足す
+ * (下見は paint.ts、紙は刷る直前 = App の printToPdf に渡す規則)。
+ * 挿絵の箱(div.plate)は用紙の実寸で、絵を用紙の真ん中に置く。余白すこしの箱は仕上がり線から測るので、塗り足しが小口とノドで違う本(KDP など)では、
+ * 箱の真ん中が用紙の真ん中からノドの向きへずれる(grid.ts の plateShiftMm)。向きは左右のページで逆になる。組版の CSS には、中身を左右のページで
+ * 分ける書き方が無いので、ページの箱の印(data-vivliostyle-page-side)で分ける。絵を translate で動かすだけなので、組み(ページ数・ほかのページ)は変わらない。
+ * ずれが無い本(塗り足しが小口とノドで同じ)では空。
+ * `plateSel` = 絵の箱の選び方。省くと、余白すこしで組んだ箱ぜんぶ(章の切れ目の挿絵ページ・章の途中の 1ページの絵)。下見の重ねは、全面で組んだ箱を番号で指す
+ */
+export function plateShiftPageRules(l: PageLayout, pageSel: string, plateSel = 'div.plate.wide'): string {
+  const d = plateShiftMm(l, 'wide');
+  if (Math.abs(d) < 0.0005) return '';
+  return (['left', 'right'] as const)
+    .map((side) => `${pageSel}[data-vivliostyle-page-side="${side}"] ${plateSel} img { translate: ${mm(side === 'left' ? d : -d)} 0 !important; }`)
+    .join('\n');
+}
+
+/**
  * 余白ありの挿絵の、絵の最大の幅・高さ(mm)。css.ts の div.plate.wide / .narrow img と、
- * 下見の重ね(paint.ts。修正リスト 13)が同じ値を使う。比は grid.ts の PLATE_INSET
+ * 下見の重ね(paint.ts。修正リスト 13)が同じ値を使う。内寸は grid.ts の plateInsetsMm
+ * (余白すこしは仕上がり線から 10mm・ノドの下限まで左右をそろえる。余白おおめは仕上がり幅の比 = 値は最後の桁まで従来どおり)
  */
 export function plateImgBox(l: PageLayout, size: 'wide' | 'narrow'): { maxW: number; maxH: number } {
-  const inset = l.trimW * PLATE_INSET[size];
+  const ins = plateInsetsMm(l, size);
   const gutter = plateGutterBoxOf(l, size);
-  return { maxW: gutter ? gutter.boxW : l.trimW - inset * 2, maxH: l.trimH - inset * 2 };
+  return { maxW: gutter ? gutter.boxW : l.trimW - ins.fore * 2, maxH: l.trimH - ins.top * 2 };
 }
 
 /**
@@ -234,9 +258,13 @@ export function bgImageValue(src: string | undefined, opacity: number): string {
     : PAPER;
 }
 
-/** 白黒の本で絵をグレーに落とす合成(background-blend-mode の値)。paint.ts と共用 */
+/**
+ * 白黒の本で絵をグレーに落とす合成(background-blend-mode の値)。paint.ts と共用。
+ * **もう灰色にしてある写し(紙の書き出し。models/printColor.ts の isGrayGround)には掛けない**: 合成は PDF の描画の指定で灰色に見せるだけで、
+ * 中の絵はカラーのまま残る(2026-12-25 KDP の監査)
+ */
 export function bgBlendValue(mono: boolean, src: string | undefined): string {
-  return mono && src ? 'normal, luminosity, normal' : 'normal';
+  return mono && src && !isGrayGround(src) ? 'normal, luminosity, normal' : 'normal';
 }
 
 /**
@@ -331,7 +359,7 @@ export function runningHeadMaxChars(s: ProjectSettings, l: PageLayout): number {
   const edgeOf = (slot: MarginSlot) => (slot.startsWith('top') ? 'top' : 'bottom');
   const sameEdge = nombreSlot !== 'none' && edgeOf(nombreSlot) === edgeOf(headSlot);
   const share = !sameEdge ? 1 : headSlot.endsWith('-center') ? 0.6 : nombreSlot.endsWith('-center') ? 0.3 : 0.45;
-  return Math.max(4, Math.floor((areaW * share) / (s.fontPt * 0.75 * PT_TO_MM)));
+  return Math.max(4, Math.floor((areaW * share) / (runningHeadPt(s) * PT_TO_MM)));
 }
 
 /** 柱の字を max 字までに切り、越えるときは最後を「…」にする(字数は表示される字=コードポイントで数える) */
@@ -527,9 +555,9 @@ export function typesetCss(s: ProjectSettings, l: PageLayout, bookTitle = ''): s
       ? COLOPHON_RULE_INSET_MM
       : 0;
 
-  // 挿絵ページの四方の内寸(mm)。判型に対する比で持つので、大きい判型ほど余白も広がる。
-  // 2つの差がはっきり出る値にする(近いと選ぶ意味がないうえ、本文の版面と偶然一致して見える)
-  // 比は grid.ts の PLATE_INSET が持つ。画面に出す推奨サイズと同じ値を使うため
+  // 挿絵ページの四方の内寸(mm)。余白おおめは判型に対する比で持つので、大きい判型ほど余白も広がる。
+  // 余白すこしは、2026-12-25 から仕上がり線から 10mm(grid.ts の PLATE_WIDE_MM。ノドの下限がそれより広い本は左右ともそこまで)
+  // 内寸は grid.ts の plateInsetsMm が持つ。画面に出す推奨サイズと同じ値を使うため
   // 無線綴じで決まりの入った本は、ノド側だけ下限まで空ける(2026-10-12 修正リスト 4-5。grid.ts plateInsetsMm)。
   // ノドは見開きの内側なので、左右のページで入れ替わる。要素からはページの左右が分からないため、
   // **ページの余白で絵の箱の位置を決める**(:recto/:verso ごとに左右の余白を変えた名前付きページ。printplate と同じ手)。
@@ -844,8 +872,12 @@ div.plate.spread.sp-b img { left: ${mm(-g.second.offset)}; }`;
    * 実測の 0.062〜0.072字(章題の字で 0.08字まで)の真ん中を取った
    */
   const HEAD_INK_DROP = 0.07;
-  /** ノンブルの字の大きさ(mm)。柱はその 0.75/0.85。位置は**ノンブルのベースライン**で決める */
-  const markFsMM = s.fontPt * 0.85 * PT_TO_MM;
+  /** ノンブルの字の大きさ(mm)。出し先の下限(KDP の 7pt)を通した値。位置は**ノンブルのベースライン**で決める */
+  const markFsMM = nombrePt(s) * PT_TO_MM;
+  /**
+   * 柱の字の大きさ(pt)。本文の 0.75 倍。出し先に字の下限(KDP の 7pt)があれば、それより小さくしない(grid.ts の runningHeadPt。2026-12-25 1.2.6)
+   */
+  const headPt = runningHeadPt(s);
   /** 版面から最低これだけは離す。和書の定番「版面から1行ぶん前後」に合わせる */
   const markMinGapMM = feed * 0.9 * PT_TO_MM + MARK_EXTRA_MM;
   /**
@@ -862,9 +894,9 @@ div.plate.spread.sp-b img { left: ${mm(-g.second.offset)}; }`;
     const gap = Math.max(0, edgeMM * 0.4 - (markFsMM * 1.25) / 2 + MARK_EXTRA_MM, markMinGapMM);
     const want = edge === 'bottom' ? gap + markFsMM * 0.97 : gap + markFsMM * 0.28;
     // 天の字の背は 0.8字より少し高いことがある(長い柱に括弧や高い字が入ると実測 6.40mm ちょうどに届いた)ので 0.86字で見る
-    // 天では、持ち上げた柱(HEAD_INK_DROP)の字の背も見る。柱の字は 0.75/0.85 の大きさなので、いまの値では
-    // ノンブルの 0.86字のほうが高く、結果は変わらない(書体や値を変えたときの守り。2026-10-12 修正リスト 11)
-    const headTopMM = (markFsMM * 0.75) / 0.85 * (HEAD_INK_DROP + 0.9);
+    // 天では、持ち上げた柱(HEAD_INK_DROP)の字の背も見る(2026-10-12 修正リスト 11)。柱の字が本文の 0.75 倍のあいだは
+    // ノンブルの 0.86字のほうが高く、結果は変わらない。下限(KDP の 7pt)まで大きくした柱では、柱のほうが高くなることがある(2026-12-25)
+    const headTopMM = headPt * PT_TO_MM * (HEAD_INK_DROP + 0.9);
     const room =
       edge === 'bottom'
         ? edgeMM - SAFE_MM - markFsMM * 0.2
@@ -956,10 +988,10 @@ div.plate.spread.sp-b img { left: ${mm(-g.second.offset)}; }`;
    * 和文の書体の数字はもとからそろっているので、選んだ書体では何も変わらない
    */
   const nombreStyle = (edge: 'top' | 'bottom') => `
-      writing-mode: horizontal-tb;${anchorFor(edge, s.fontPt * 0.85 * PT_TO_MM, s.nombreFont ? K_CJK : K_GEORGIA)}${textOutline}
+      writing-mode: horizontal-tb;${anchorFor(edge, nombrePt(s) * PT_TO_MM, s.nombreFont ? K_CJK : K_GEORGIA)}${textOutline}
       font-family: ${nombreFamily};
       font-variant-numeric: lining-nums;
-      font-size: ${pt(s.fontPt * 0.85)};
+      font-size: ${pt(nombrePt(s))};
       color: ${ink(s.textColor) ?? '#000'};`;
   /**
    * 柱。ノンブルと**字の下端**をそろえる(HEAD_INK_DROP ぶん持ち上げる)。
@@ -970,10 +1002,12 @@ div.plate.spread.sp-b img { left: ${mm(-g.second.offset)}; }`;
    * 行の箱を点にした line-height: 0 の置き方が、この処理の入った行で崩れるとみられる。2つとも切ると、
    * 3つとも跳ねなかった(どちらか片方だけで足りるかは試していない)。柱は1行の短い文なので、詰めない組みで困らない
    */
+  // 持ち上げる量の式は、下限に当たらない本では前と同じ書き方(値を最後の桁まで変えない)
+  const headLiftMM = headPt === s.fontPt * 0.75 ? HEAD_INK_DROP * s.fontPt * 0.75 * PT_TO_MM : HEAD_INK_DROP * headPt * PT_TO_MM;
   const headStyle = (edge: 'top' | 'bottom') => `
-    writing-mode: horizontal-tb;${anchorFor(edge, s.fontPt * 0.75 * PT_TO_MM, K_CJK, HEAD_INK_DROP * s.fontPt * 0.75 * PT_TO_MM)}${textOutline}
+    writing-mode: horizontal-tb;${anchorFor(edge, headPt * PT_TO_MM, K_CJK, headLiftMM)}${textOutline}
     font-family: ${headFamily};
-    font-size: ${pt(s.fontPt * 0.75)};
+    font-size: ${pt(headPt)};
     text-spacing-trim: space-all;
     text-autospace: no-autospace;
     color: #444;`;
@@ -1047,11 +1081,18 @@ div.plate.spread.sp-b img { left: ${mm(-g.second.offset)}; }`;
   // 太さは本文の 1/20(文庫9ptで 0.45pt = 0.159mm)。**段間の罫線とは別もの。**
   // 段間の罫線は表罫(0.1mm)の重さまで落としたが(COLUMN_RULE_INK)、こちらは場面の切れ目を
   // 示す飾りで、6字ぶんしかない短い線だから、消え入りそうにすると役目を果たさない。
-  const hrWeight = Math.max(0.3, s.fontPt / 20);
+  // 出し先に線の下限(KDP の 0.75pt)があれば、それより細くしない(2026-12-25 1.2.6。文庫 8.5pt の本で 0.425pt だった)
+  const hrWeight = lineWeightPt(s, Math.max(0.3, s.fontPt / 20));
   // 前後のアキ。線の太さを込みで**ちょうど2行**を占める値にする(行のグリッドをずらさない)。
   // 下のとおり太さは箱の寸法で作る(border ではない)ので、使用値が指定どおりに出る。
   // hrGap*2 + hrWeight = feed*2 がそのまま成り立つ
   const hrGap = (feed * 2 - hrWeight) / 2;
+  /**
+   * 下線・取り消し線の太さの下限(pt)。出し先に線の下限(KDP の 0.75pt)がある本だけ(2026-12-25 1.2.6)。
+   * ふだんは書体の値のまま(書かない)。下限のある本は「下限と 0.1em の大きいほう」にする。同梱の書体の線は Chrome の PDF で
+   * 約 0.1em なので、ふつうの大きさでは見た目が変わらず、字の小さい所でだけ下限が効く
+   */
+  const decoMin = lineWeightPt(s, 0);
   // 縦組みで線を天地の中央に置くための位置。**margin auto は使えない** —
   // Vivliostyle のページ内では section が版面のサイズを持たないため
   // (大扉の titleCenterOffset と同じ事情)。行に沿った版面の実寸から直に出す。
@@ -1498,7 +1539,7 @@ i { font-style: italic; }
  */
 u {
   text-decoration: underline;
-  text-underline-offset: ${vertical ? '0.1em' : '0.2em'};${vertical ? '\n  text-underline-position: right;' : ''}
+  text-underline-offset: ${vertical ? '0.1em' : '0.2em'};${vertical ? '\n  text-underline-position: right;' : ''}${decoMin > 0 ? `\n  text-decoration-thickness: max(${pt(decoMin)}, 0.1em);` : ''}
 }
 /* 章の書き出しを大きく組む(ドロップキャップ)。
    **initial-letter は使わない。** 数字で始まる章は縦中横になり、
@@ -1561,7 +1602,7 @@ ${
    青い字や下線が刷られていると、読者は押せると思って困る(電子書籍側では下線を付ける) */
 p a, h3 a { color: inherit; text-decoration: none; }
 /* 取り消し線は字の中央を通るので、縦横どちらでも向きの指定は要らない */
-s { text-decoration: line-through; }
+s { text-decoration: line-through;${decoMin > 0 ? ` text-decoration-thickness: max(${pt(decoMin)}, 0.1em);` : ''} }
 
 /* ---- 章(見出し1): 章番号+章題ワンセット+後2行アキ = 5行取り(rules §6) ---- */
 section.chapter {
@@ -1895,7 +1936,7 @@ div.plate.full img {
 }
 /* 余白ありは絵を切らずに収める。
    余白は本文の版面から取らない。本文のノドが広い判型でも挿絵まで寄って見えるのを避けるため、
-   仕上がり寸法に対する四方の内寸で決める(判型が変わっても見た目の比率が揃う) */
+   仕上がりの端からの四方の内寸で決める(余白すこしは 10mm から・余白おおめは仕上がり幅の比) */
 div.plate.wide img {
   max-width: ${mm(plateBoxWide.maxW)};
   max-height: ${mm(plateBoxWide.maxH)};
@@ -2176,7 +2217,7 @@ section.colophon {
      箱が細くなって奥付の最終行が次ページへこぼれた(実測で確認) */
   width: ${mm(pageAreaW - 2 * colophonRuleInset)};
   writing-mode: horizontal-tb;
-  border-top: 0.4pt solid #000;
+  border-top: ${pt(lineWeightPt(s, 0.4))} solid #000;
   padding-top: ${pt(feed * 0.8)};
   font-family: ${bodyFont};
   font-size: ${pt(s.fontPt * 0.9)};

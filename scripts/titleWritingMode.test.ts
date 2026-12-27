@@ -175,7 +175,8 @@ ok(
     '縦のままの本: 紙の組版HTMLは設定の有無で変わらない',
   );
   const cv = previewPaintCss(sv);
-  const ch = previewPaintCss(sh);
+  // 組み方向の隣に付く「…」の形の宣言(typeset/sideDots.ts)は、scripts/sideDots.test.ts が見るので、ここでは外して見る
+  const ch = previewPaintCss(sh).replace(/; font-feature-settings: (?:"HCSD"|normal) !important/g, '');
   ok(!/section\.titlepage \{[^}]*horizontal-tb/.test(cv), '下見の塗り(縦): 大扉を横組みにする規則が無い');
   ok(/titlepage \.tt-h \{ display: none/.test(cv), '下見の塗り(縦): 横用の字の並びを隠す');
   ok(

@@ -24,6 +24,7 @@ import type {
 import { computeLayout } from './grid';
 import { clipRunningHead, runningHeadMaxChars, typesetCss } from './css';
 import { PROFILE_TITLE, authorProfileParagraphs, colophonRows } from './matter';
+import { withSideDots } from './sideDots';
 import { escapeHtml, isDialogueStart, paragraphHtml, stripInlineMarks, wrapDropCap } from './text';
 
 /**
@@ -482,7 +483,7 @@ ${[profileBox, colophonBox].filter(Boolean).join('\n')}
 <title>${escapeHtml(ms.title || '無題')}</title>
 <style>
 ${fontFaceCss}
-${css}
+${withSideDots(css)}
 </style>
 </head>
 <body>

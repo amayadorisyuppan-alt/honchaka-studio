@@ -5,6 +5,11 @@
 // 白黒の本は、絵をすべて白黒で刷る(4-1。前は CSS の filter で、PDF で 300dpi に描き直されていた)。
 //
 // 白黒で刷る絵は、組む直前に**灰色の写し**(src/images/grayCopy.ts)へ差し替える。下見と紙の PDF が同じ絵になる。
+//
+// **白黒の本の背景も、紙の書き出しでは写しに差し替える**(2026-12-25 KDP の監査)。前は CSS の合成(luminosity)で灰色に見せていただけで、
+// PDF の中の絵はカラー(RGB)のままだった(灰色への変わり方が印刷所まかせになる。使っている方の指摘)。
+// 下見は合成のまま(同じ濃さ。式は grayCopy.ts の GRAY_WEIGHTS.ground)。写しを作れなかった絵も合成のまま(色は出ない)。
+//
 // EPUB と表紙は元の絵のまま(ここを通さない)。差し替えたものは保存しない(組むためだけの写し)。
 //
 // ここは画面に依存しない(node の検査でも回せる)。写しを引く関数は呼ぶ側が渡す。
@@ -43,7 +48,7 @@ function figureBlocks(m: Manuscript): ImageBlock[] {
 
 /**
  * 紙に刷る絵の一覧(刷り色の印つき)。白ページ・絵の無い枠は入れない。
- * 白黒の本の背景は、前から CSS の合成(luminosity)で灰色にしており、細かさも落ちないので写しにしない(mono は false で返す)
+ * 白黒の本の背景は入れない(下見は CSS の合成で灰色にする。紙の書き出しだけが使う写しは、下の grayGroundSources が別に集める)
  */
 export function printImages(s: ProjectSettings, m: Manuscript): PrintImage[] {
   const monoBook = isMonoBook(s);
@@ -131,18 +136,48 @@ export function grayCopySources(s: ProjectSettings, m: Manuscript): string[] {
 }
 
 /**
+ * **白黒の本の背景の写しが要る絵**(本文の地・背景の面。2026-12-25 KDP の監査)。カラーの本では空
+ * (カラーの本の「白黒で刷る」背景は、上の grayCopySources に入っている)。紙の書き出し(handlePrintPdf)だけが使う
+ */
+export function grayGroundSources(s: ProjectSettings): string[] {
+  if (!isMonoBook(s)) return [];
+  const srcs = [s.bodyBg, ...bgSpecs(s).map((b) => b.src)];
+  return [...new Set(srcs.filter((x): x is string => !!x && isRenderableImage(x)))];
+}
+
+/**
+ * 白黒の本の背景の写しの印。写しの URL の末尾に付ける(blob: の URL は # から後ろを見ずに絵を引く)。
+ * 組版の CSS は、背景の絵を面ごとの欄から文字列で受け取る(1つの入口が bgBlendValue。typeset/css.ts)ので、
+ * **面ごとに印の欄を足さず、絵の URL に印を持たせる**(印のある絵には合成を掛けない)
+ */
+const GRAY_GROUND_MARK = '#gray-ground';
+
+/** もう灰色にしてある背景の写しか(合成が要らない) */
+export function isGrayGround(src: string | undefined): boolean {
+  return !!src && src.endsWith(GRAY_GROUND_MARK);
+}
+
+/**
  * 白黒で刷る絵を、灰色の写しに差し替えた設定と原稿を返す。**差し替えるものが無ければ、渡されたものをそのまま返す**
  * (同じ参照を返すので、組版の useMemo が組み直さない)。
  * 差し替えた挿絵ページ・章の途中の絵には grayCopy の印を付ける(組版の CSS が filter を掛けないように。css.ts)
+ * @param ground 白黒の本の背景の写しを引く(紙の書き出しだけが渡す。省くと、白黒の本の背景は替えない = 下見は合成のまま)
  */
 export function withGrayCopies(
   s: ProjectSettings,
   m: Manuscript,
   gray: GrayLookup,
+  ground?: GrayLookup,
 ): { settings: ProjectSettings; manuscript: Manuscript } {
   const monoBook = isMonoBook(s);
   const swap = (src: string | undefined, mono: boolean | undefined) =>
     src && (monoBook || mono) ? gray(src) : undefined;
+  // 背景: カラーの本は「白黒で刷る」にした面だけ・白黒の本はどの面も(背景の写しを渡されたときだけ。印を付けて返す)
+  const swapBg = (src: string | undefined, mono: boolean | undefined) => {
+    if (!monoBook) return src && mono ? gray(src) : undefined;
+    const g = src ? ground?.(src) : undefined;
+    return g ? g + GRAY_GROUND_MARK : undefined;
+  };
 
   let settings = s;
   const touch = () => {
@@ -157,13 +192,13 @@ export function withGrayCopies(
       return g ? { ...p, src: g, grayCopy: true } : p;
     });
   }
-  // 背景(カラーの本で白黒を選んだものだけ。白黒の本の背景は合成で灰色にしている)
-  if (!monoBook) {
+  // 背景(カラーの本で白黒を選んだものと、紙に書き出す白黒の本。白黒の本の下見の背景は合成で灰色にしている)
+  if (!monoBook || ground) {
     const bg = (b: BgSpec | undefined): BgSpec | undefined => {
-      const g = b?.printMono ? swap(b.src, true) : undefined;
+      const g = swapBg(b?.src, b?.printMono);
       return g && b ? { ...b, src: g } : b;
     };
-    const g = s.bodyBgPrintMono ? swap(s.bodyBg, true) : undefined;
+    const g = swapBg(s.bodyBg, s.bodyBgPrintMono);
     if (g) touch().bodyBg = g;
     for (const k of ['titleBg', 'tocBg', 'colophonBg'] as const) {
       const next = bg(s[k]);

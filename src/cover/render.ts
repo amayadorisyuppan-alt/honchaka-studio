@@ -8,6 +8,7 @@ import {
   coverBarcodeBox,
   coverFrontTextOn,
   EBOOK_COVER_PX,
+  coverFaceEdges,
   fitSpine,
   mmToPx,
   pxToPt,
@@ -15,7 +16,8 @@ import {
   spineTextBox,
   SPINE_GAP,
   SPINE_LEADING,
-  SPINE_MIN_PX,
+  ptToMm,
+  SPINE_MIN_PT,
   type CoverAnchor,
   type CoverLayout,
   type CoverSettings,
@@ -160,6 +162,21 @@ function hexLuminance(hex: string): number {
 const PUNCT_UPPER_RIGHT = /[、。，．]/;
 /** 縦組みでは90度回す文字(長音・ダッシュ・各種括弧・リーダー) */
 const ROTATE_IN_VERTICAL = /[ー―‐−〜～…‥（）()「」『』【】〔〕［］[\]｛｝{}〈〉《》]/;
+/** 三点・二点リーダー。Zen の 3 書体は横書き用の点が字の下の線にあり、そのまま回すと列の左へ寄る(2026-12-25 ユーザー「三点リーダーがずれている。」) */
+const LEADER_DOTS = /[…‥]/;
+/** 回す字の真ん中の高さ(ベースラインから。字の大きさに対する割合) */
+const ROTATE_MIDDLE = 0.35;
+
+/**
+ * 90度回す字の、真ん中の高さ。ふつうは 0.35。
+ * 点の高さがそこから字の幅の 1 割より離れている書体の「…」「‥」だけは、点の真ん中を使う(本文は typeset/sideDots.ts)。
+ * ほかの書体の表紙は、1画素も動かさない。
+ */
+export function rotateMiddle(ch: string, m: Pick<TextMetrics, 'actualBoundingBoxAscent' | 'actualBoundingBoxDescent'>, size: number): number {
+  if (!LEADER_DOTS.test(ch)) return ROTATE_MIDDLE;
+  const middle = (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2 / size;
+  return Math.abs(middle - ROTATE_MIDDLE) > 0.1 ? middle : ROTATE_MIDDLE;
+}
 
 /**
  * 文字のフチ。帯を敷かずに絵の上で文字を読ませたいときに使う。
@@ -274,7 +291,8 @@ function drawVertical(
 ): void {
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
-    const w = ctx.measureText(ch).width;
+    const metrics = ctx.measureText(ch);
+    const w = metrics.width;
     const y = top + size + i * size * leading;
 
     if (PUNCT_UPPER_RIGHT.test(ch)) {
@@ -284,9 +302,9 @@ function drawVertical(
     if (ROTATE_IN_VERTICAL.test(ch)) {
       ctx.save();
       // 文字の中心を原点にして90度回す
-      ctx.translate(cx, y - size * 0.35);
+      ctx.translate(cx, y - size * ROTATE_MIDDLE);
       ctx.rotate(Math.PI / 2);
-      paintText(ctx, ch, -w / 2, size * 0.35, stroke);
+      paintText(ctx, ch, -w / 2, size * rotateMiddle(ch, metrics, size), stroke);
       ctx.restore();
       continue;
     }
@@ -513,7 +531,9 @@ function paintSpine(
   // 天地は塗り足し + 安全領域を空ける。背の端すれすれの文字は断裁で落ちる
   const pad = mmToPx(layout.bleed + COVER_SAFE_MM);
   const availH = H - pad * 2;
-  if (wPx < SPINE_MIN_PX || availH <= 0) {
+  // 下限の 7pt を、表紙の寸法に当てた画素で(丸めた画素で数えると 6.96pt で刷られていた。2026-12-25 1.2.6)
+  const minPx = ptToMm(SPINE_MIN_PT) * (H / layout.totalH);
+  if (wPx < minPx || availH <= 0) {
     return { dropped: title.length + author.length + publisher.length, print: null };
   }
 
@@ -529,6 +549,7 @@ function paintSpine(
   const fit = fitSpine({
     widthPx: wPx,
     availPx: availH,
+    minPx,
     sideways: settings.spineSideways,
     runs: { title, author, publisher },
     scales: {
@@ -756,11 +777,15 @@ function paintFront(
   const baseTitle = h * 0.062;
   const baseAuthor = h * 0.026;
   const startTitle = baseTitle * settings.titleScale;
-  const startAuthor = baseAuthor * settings.authorScale;
+  // 出し先の字の下限(KDP は 7pt。layout.minTextPt)を表1の画素に。著者名はこれより小さくしない(2026-12-25 1.2.6)。
+  // 長いときは行・列を増やして入れる。下限の無い出し先は 0 で、下の式は前と同じ値になる。
+  // 書名は判型の下限(0.3 倍。文庫で 8.4pt)が 7pt より大きいので見ない
+  const minText = (((layout.minTextPt ?? 0) * 25.4) / 72) * (h / layout.totalH);
+  const startAuthor = Math.max(baseAuthor * settings.authorScale, minText);
   // 縮小の下限は判型から決める。利用者の倍率に掛けると、2倍指定のとき下限まで2倍になり、
   // 収まる大きさへ縮みきる前に打ち切られてはみ出す
   const minTitle = Math.min(startTitle, baseTitle * 0.3);
-  const minAuthor = Math.min(startAuthor, baseAuthor * 0.4);
+  const minAuthor = Math.max(minText, Math.min(startAuthor, baseAuthor * 0.4));
 
   // --- 書名の大きさ・組み位置を先に決める(帯の大きさがこれで決まる) ---
   // 縦組みの著者名は書名の「左」に置くので、縦には競合しない。
@@ -1068,6 +1093,10 @@ export function renderPaperCover(
   const backW = x(layout.back.x1) - backX;
   const frontX = x(layout.front.x0);
   const frontW = x(layout.front.x1) - frontX;
+  // **地を塗る端。** 面と背は同じ端を分け合う(すき間を作らない。2026-12-25 KDP の監査)。文字の置き場所は上の値のまま(書き出しの細かさで動かさない)
+  const edges = coverFaceEdges(layout, canvas.width / layout.px.w);
+  const backGround = { x: edges.back.x0, w: edges.back.x1 - edges.back.x0 };
+  const frontGround = { x: edges.front.x0, w: edges.front.x1 - edges.front.x0 };
   const outer = x(layout.bleed + COVER_SAFE_MM);
   const inner = x(COVER_SAFE_MM);
   const bleed = x(layout.bleed);
@@ -1083,18 +1112,18 @@ export function renderPaperCover(
     // まるごと1枚が敷いてあるので何もしない
   } else if (bc.kind === 'solid') {
     ctx.fillStyle = bc.color;
-    ctx.fillRect(backX, 0, backW, H);
+    ctx.fillRect(backGround.x, 0, backGround.w, H);
   } else if (backImage) {
-    drawCoverFit(ctx, backImage, backX, 0, backW, H);
+    drawCoverFit(ctx, backImage, backGround.x, 0, backGround.w, H);
   } else {
     ctx.fillStyle = '#1b2b45';
-    ctx.fillRect(backX, 0, backW, H);
+    ctx.fillRect(backGround.x, 0, backGround.w, H);
   }
 
   // --- 背 ---
   if (!wrapImage) {
     ctx.fillStyle = settings.spineColor;
-    ctx.fillRect(x(layout.spineArea.x0), 0, x(layout.spine), H);
+    ctx.fillRect(edges.spine.x0, 0, edges.spine.x1 - edges.spine.x0, H);
   }
   // **文字は地の上に載せる。** まるごと1枚を敷いた背でも刷る(絵の上に書名が乗るのは
   // 市販の本でも普通の作り)。読めるかどうかは色の選択に任せ、こちらでは帯を敷かない
@@ -1108,7 +1137,7 @@ export function renderPaperCover(
   // 背に接する側は塗り足しがないので安全領域だけ、小口・天地は塗り足しぶんも内側へ入る。
   // 右綴じでは表1が左に来るので、小口は左・背は右になる
   const frontSpineLeft = !layout.rightBound;
-  const frontInk = paintFront(ctx, input, frontX, 0, frontW, H, {
+  const frontInk = paintFront(ctx, input, frontGround.x, 0, frontGround.w, H, {
     x: frontX + (frontSpineLeft ? inner : outer),
     y: outer,
     w: frontW - inner - outer,
@@ -1142,15 +1171,18 @@ export function renderPaperCover(
     // 地の余白ぶんも含めてバーコードの手前で止める(バーコードが無ければ安全領域の手前)
     const maxH = barcodeTop - (barcode ? x(6) : 0) - blurbTop - pad;
     // 本文用の文字は 8pt 前後しかないので、縮められるのは 8 割まで。
-    // それでも入らないぶんは組まずに、入りきらなかったことを呼び出し元へ返す
+    // それでも入らないぶんは組まずに、入りきらなかったことを呼び出し元へ返す。
+    // 出し先の字の下限(KDP は 7pt。layout.minTextPt)より小さくはしない(2026-12-25 1.2.6。文庫の 8 割は 6.87pt だった)。
+    // 画素は表紙の寸法に当てて数える(画素の数は丸めてあるので、300dpi で割ると 7pt にわずかに足りない)
+    const minBlurb = (((layout.minTextPt ?? 0) * 25.4) / 72) * (H / layout.totalH);
     const fit = fitWrapped(
       ctx,
       settings.blurb,
       (s) => `${s}px ${bf.stack}`,
       blurbW,
       maxH,
-      bodySize,
-      bodySize * 0.8,
+      Math.max(bodySize, minBlurb),
+      Math.max(bodySize * 0.8, minBlurb),
       leading,
     );
     const maxLines = Math.max(

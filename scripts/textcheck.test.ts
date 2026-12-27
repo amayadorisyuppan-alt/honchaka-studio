@@ -130,10 +130,14 @@ const shop = computeLayout({
   ok(near(tall.w, kdp.paperW) && tall.h > kdp.paperH && near(tall.x, 0) && near(tall.y, (kdp.paperH - tall.h) / 2), '全面・縦長の絵: 幅を用紙に合わせ、天地は真ん中を切り出す', JSON.stringify(tall));
   const wide = imageOnPaper('full', kdp, 4000, 1000);
   ok(near(wide.h, kdp.paperH) && wide.w > kdp.paperW && near(wide.y, 0), '全面・横長の絵: 高さを用紙に合わせ、左右は真ん中を切り出す');
-  // 余白すこし: 仕上がりの外周 4% を空けた箱に、切らずに収めて、用紙の真ん中
+  // 余白すこし: 仕上がり線から 10mm を空けた箱に、切らずに収めて、その箱(仕上がり)の真ん中(2026-12-25。前は外周 4%・用紙の真ん中)。
+  // 右のページ(省いたとき)は、小口の塗り足しが右にあるので、用紙の真ん中より 塗り足しの差の半分 だけ左
   const w = imageOnPaper('wide', kdp, 2400, 3393);
-  const inset = kdp.trimW * 0.04;
-  ok(w.w <= kdp.trimW - inset * 2 + 0.001 && w.h <= kdp.trimH - inset * 2 + 0.001 && near(w.x + w.w / 2, kdp.paperW / 2) && near(w.y + w.h / 2, kdp.paperH / 2), '余白すこし: 外周 4% を空けた箱に収まり、用紙の真ん中', JSON.stringify(w));
+  const inset = 10;
+  const wideMid = kdp.paperW / 2 - (kdp.bleed.fore - kdp.bleed.gutter) / 2;
+  ok(w.w <= kdp.trimW - inset * 2 + 0.001 && w.h <= kdp.trimH - inset * 2 + 0.001 && near(w.x + w.w / 2, wideMid) && near(w.y + w.h / 2, kdp.paperH / 2), '余白すこし: 仕上がり線から 10mm を空けた箱に収まり、仕上がりの真ん中', JSON.stringify(w));
+  const wl = imageOnPaper('wide', kdp, 2400, 3393, 'left');
+  ok(near(wl.x + wl.w / 2, kdp.paperW - wideMid) && near(wl.w, w.w), '余白すこし: 左のページは鏡写し(小口が左)');
   ok(near(w.w / w.h, 2400 / 3393, 0.001), '余白すこし: 絵の縦横比は変えない');
   const n = imageOnPaper('narrow', kdp, 2400, 3393);
   ok(n.w < w.w && n.h < w.h, '余白おおめは、余白すこしより小さい');

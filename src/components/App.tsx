@@ -43,9 +43,9 @@ import { SELF_COVER_PAGES, padToUnit, pageUnitOf, saddleFindings, saddleOffNote 
 import { evenBlockReason, saddleBlockReason } from './bodyOutput';
 import { SPREAD_FOLD_SAFE_MM, spreadGeometry, spreadImageNotes } from '../typeset/spread';
 import { PRINT_MAX_SIDE, WRAP_MAX_SIDE } from '../images/optimize';
-import { grayCopyOf, prepareGrayCopies } from '../images/grayCopy';
+import { grayCopyOf, grayGroundOf, prepareGrayCopies } from '../images/grayCopy';
 import { chromaOf, prepareChroma } from '../images/chroma';
-import { chromaSources, colorLookRows, grayCopySources, withGrayCopies } from '../models/printColor';
+import { chromaSources, colorLookRows, grayCopySources, grayGroundSources, withGrayCopies } from '../models/printColor';
 import { PRINT_MONO_TEXT, type ColorLook } from './PrintMonoToggle';
 import { findTextOutside, overText, textMarksCss, textRowKey, textTargets, type TextFinding, type TextRowState } from '../textcheck/geometry';
 import { useDetectedText } from '../textcheck/useDetectedText';
@@ -60,7 +60,7 @@ import {
 } from '../typeset/matter';
 import { parseSource, readSource } from '../importers/load';
 import { confirmReplaceBook, confirmReplaceManuscript, useProject } from '../store/useProject';
-import { COVER_BLEED_MM, computeCoverLayout, coverSpineMm, PAPER_TYPES, papersFor, printerPapersOf, usesPrinterSpine } from '../models/cover';
+import { COVER_BLEED_MM, computeCoverLayout, coverSpineMm, kdpPageNotes, PAPER_TYPES, papersFor, printerPapersOf, usesPrinterSpine } from '../models/cover';
 import type { CoverSettings } from '../models/cover';
 import {
   basePpiOf,
@@ -134,7 +134,7 @@ import { downloadBlob } from '../exporters/download';
 import { safeFileStem } from '../project/file';
 import { TYPING_COMMITTED, TYPING_FLUSH, TYPING_REVERTED } from './typingEvents';
 import { printToPdf } from '../exporters/print';
-import { platePageRules } from '../typeset/css';
+import { platePageRules, plateShiftPageRules } from '../typeset/css';
 
 /**
  * カーソルが「文字を打つ欄」の中にあるか。
@@ -1405,7 +1405,10 @@ export function App() {
       // 白黒の本は絵をすべて、カラーの本は「白黒で刷る」にした絵だけ。CSS の filter を使わないので、絵は元の細かさのまま PDF に入る
       const graying = prepareGrayCopies(grayCopySources(settings, manuscript));
       if (graying) await graying;
-      const paper = withGrayCopies(settings, manuscript, grayCopyOf);
+      // 白黒の本は、背景の絵も灰色の写しにする(2026-12-25 KDP の監査。前は PDF の中にカラーのまま残っていた)
+      const grounding = prepareGrayCopies(grayGroundSources(settings), 'ground');
+      if (grounding) await grounding;
+      const paper = withGrayCopies(settings, manuscript, grayCopyOf, grayGroundOf);
       // **大扉の書体(2026-10-12 希望 5)。** 「表紙とつながる」は表紙のいまの書体に置き換えてから組む
       // (組版は表紙の設定を見ない)。大扉で使う書体の @font-face も足す。下見用の fontFaceCss には入れていない
       // (入れると大扉の書体を変えるたびに組版HTMLが変わり、全ページが組み直る)ので、ここで足さないと紙の大扉の書体が落ちる
@@ -1425,8 +1428,16 @@ export function App() {
           padUnit !== null ? { padPages: padCount, ...(faces ? { coverFaces: faces } : {}) } : {},
         ),
         `${safeFileStem(manuscript.title, '本')}_本文`,
-        // 章・コラムだけの帯(ページの箱ごと差し替える。下見の paint.ts と同じ規則)
-        platePageRules(settings, '[data-vivliostyle-page-container]', '[data-vivliostyle-page-area-container]'),
+        // 章・コラムだけの帯(ページの箱ごと差し替える。下見の paint.ts と同じ規則)と、
+        // 余白すこしの絵を、仕上がり線から測った箱の真ん中へ寄せる規則(2026-12-25。下見の paint.ts と同じ規則。ずれの無い本では空)
+        [
+          platePageRules(settings, '[data-vivliostyle-page-container]', '[data-vivliostyle-page-area-container]'),
+          plateShiftPageRules(layout, '[data-vivliostyle-page-container]'),
+        ]
+          .filter(Boolean)
+          .join('\n'),
+        // 用紙の計算上の寸法(PDF の用紙を、計算上の寸法に近づける。2026-12-25。exporters/sheetSize.ts)
+        { w: layout.paperW, h: layout.paperH },
       );
       return true;
     } catch (e) {
@@ -2270,8 +2281,16 @@ export function App() {
       for (const f of saddleFindings(settings, paperPagesNow)) list.push({ text: f.text, goto: toShapeSaddle });
     }
     // ページ数の下限(KDP は24ページ)。組み上がった数だけで見る(見積もりでは言わない)
+    // KDP は用紙ごとの範囲と「A4 は標準カラー不可」も見る(models/cover.ts の kdpPageNotes。2026-12-25 1.2.6)。
+    // 用紙は表紙エディタ・控えと同じ規則で、刷り色に合わない保存値を丸めてから見る
     const minPages = PRINT_TARGETS[settings.printTarget]?.minPages;
-    if (makesPaper && minPages && pageCount > 0 && pageCount < minPages) {
+    if (makesPaper && settings.printTarget === 'kdp') {
+      const kdpPapers = papersFor(settings.ink);
+      const kdpPaper = kdpPapers.includes(cover.paper) ? cover.paper : kdpPapers[0];
+      for (const text of kdpPageNotes(settings.trim, kdpPaper, pageCount)) {
+        list.push({ text, goto: { label: '→ 本のかたちを決める', run: () => setStep('shape') } });
+      }
+    } else if (makesPaper && minPages && pageCount > 0 && pageCount < minPages) {
       list.push({
         text:
           `${PRINT_TARGETS[settings.printTarget].label} のペーパーバックは ${minPages}ページからです` +
@@ -2575,7 +2594,7 @@ export function App() {
     totalChars, noChapters, manuscript.author, layout, layout.margins.gutter,
     pageCount, estPages, imgStats, blurbOverflow, spineOverflow, profileOverflow,
     settings.plates, settings.columnPages, settings.writingMode, settings.makePaper,
-    settings.makeEbook, settings.printTarget, settings.printRules, settings.fontPt, settings.trim,
+    settings.makeEbook, settings.printTarget, settings.printRules, settings.fontPt, settings.trim, settings.ink, cover.paper,
     settings.binding, settings.saddleCover, saddleOn, paperPagesNow,
     cover.spineMmFromPrinter, cover.spineMmPages,
     textFindings, textUnchecked, textChecking, resEntries, colorRows, swapInfo,

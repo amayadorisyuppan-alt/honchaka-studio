@@ -25,7 +25,7 @@ export const IMAGE_SIZES: Record<ImageSizeChoice, { label: string; hint: string 
   },
   wide: {
     label: '余白すこし（1ページ）',
-    hint: 'そのページに画像だけを置き、仕上がりの外周4%を空けて収めます',
+    hint: 'そのページに画像だけを置き、仕上がりの端から10mm以上空けて収めます',
   },
   narrow: {
     label: '余白おおめ（1ページ）',

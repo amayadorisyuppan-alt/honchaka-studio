@@ -1,4 +1,19 @@
 {
   "_書き方": "本ちゃかの画面のいちばん上に出すお知らせ。このファイルを書き換えて上げ直すだけで変わる(組み立て直し不要)。notices を [] にすると何も出ない。1件ごとに id(閉じた印を覚える名前。文を直したら id も変える)・text(300字まで。HTMLは使えない)。省略できるもの: level(\"warn\" で注意の色)・link(https のアドレス)と linkText・from と until(\"2026-10-31\" の形。この日から/この日まで)。一度に出すのは上から2件まで。",
-  "notices": []
+  "notices": [
+    {
+      "id": "2026-12-27-v1-2-6-kdp",
+      "text": "紙の本の書き出しを、Amazon KDP の決まりに合わせて直しました（1.2.6）。保存した本も、書き出し直すと反映されます。",
+      "link": "https://www.hittyaka-maker.com/news-honchaka.html#update-1-2-6",
+      "linkText": "くわしく",
+      "until": "2027-01-31"
+    },
+    {
+      "id": "2026-12-10-v1-2-5-kdp",
+      "text": "Amazon KDP 向けの文庫と縦書き表紙の誤りを直しました。前の版で作った本は書き出し直してください。",
+      "link": "https://www.hittyaka-maker.com/news-honchaka.html#update-1-2-5",
+      "linkText": "くわしく",
+      "until": "2027-01-31"
+    }
+  ]
 }

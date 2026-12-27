@@ -6,6 +6,7 @@
 import { CoreViewer, printHTML } from '@vivliostyle/core';
 import { fontUrlsIn, prefetchFonts } from '../preview/fontPrefetch';
 import { forbidDocumentScripts } from '../preview/noScripts';
+import { fitSheetRule } from './sheetSize';
 
 /**
  * 組版HTMLを印刷ダイアログに送る。
@@ -16,8 +17,11 @@ import { forbidDocumentScripts } from '../preview/noScripts';
  * 「本文をDLしたらファイル名が『ひっちゃか本づくりスタジオ — 縦書き・横書き _ 電子・紙 同時制作』。
  * 表紙は『sakura_表紙』で落ちるので、本文も同じように」) 印刷ダイアログを開いているあいだだけ
  * 画面のタイトルを差し替え、閉じたら戻す(print() はダイアログを閉じるまで戻ってこない)
+ *
+ * `paper` は、用紙の計算上の寸法(mm。仕上がり + 塗り足し)。渡すと、PDF の用紙を計算上の寸法に近づける
+ * (2026-12-25。下の printCallback と src/exporters/sheetSize.ts)。渡さなければ、組版エンジンが決めた用紙(整数の pt に切り上げ)のまま刷る
  */
-export async function printToPdf(html: string, fileTitle: string, pageCss = ''): Promise<void> {
+export async function printToPdf(html: string, fileTitle: string, pageCss = '', paper?: { w: number; h: number }): Promise<void> {
   /*
    * **刷る枠の中でも、Vivliostyle は本の書体を全部いっぺんに読む。**(2026-10-11 1.0.3。修正リストの 17)
    * 本番の Xserver は一斉の取得の一部を断り、断られた字は PDF に別の書体で入る。先に少しずつ取っておく
@@ -51,6 +55,18 @@ export async function printToPdf(html: string, fileTitle: string, pageCss = ''):
           const st = iframeWin.document.createElement('style');
           st.textContent = pageCss;
           iframeWin.document.head.appendChild(st);
+        }
+        /*
+         * **PDF の用紙を、計算上の寸法に近づける。**(2026-12-25 ユーザーの報告: Amazon KDP の B6 の本文の PDF の高さが 188.72mm。計算上は 188.4mm)
+         * 組版エンジンは、刷る枠に足す @page の size を整数の pt に切り上げる(534.047pt → 535pt)。端数が 0.1pt 以下の辺だけ切り捨てた値に
+         * 書き換える(sheetSize.ts。変わるのは size の数字だけで、組み上がった紙面には触らない = 字の位置もページ数も変わらない)。
+         * 規則が思っていた形でないとき・用紙の寸法が合わないときは、何もしない(今までどおり刷る)
+         */
+        if (paper) {
+          const sheet = iframeWin.document.getElementById('vivliostyle-page-rules');
+          const rule = sheet?.textContent ?? '';
+          const fitted = fitSheetRule(rule, paper.w, paper.h);
+          if (sheet && fitted !== rule) sheet.textContent = fitted;
         }
         const appTitle = document.title;
         document.title = fileTitle;

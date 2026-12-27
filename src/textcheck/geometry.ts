@@ -23,7 +23,7 @@
 // ここを通る絵は KDP でも通る。逆に、ここで外と言われても KDP は通すことがある(厳しめに倒してある)。
 // 利用者に見せる枠も版面なので、「枠の外に字がある」と目で確かめられる(2026-10-02 ユーザー要望)。
 import type { Binding, ImageBlock, Manuscript, Plate, ProjectSettings, WritingMode } from '../models/project';
-import { PLATE_INSET, plateInsetsMm, type PageLayout } from '../typeset/grid';
+import { PLATE_INSET, plateInsetsMm, plateShiftMm, type PageLayout } from '../typeset/grid';
 import { foldBand, spreadGeometry } from '../typeset/spread';
 import type { TextBox } from './db';
 
@@ -92,6 +92,16 @@ export function imageOnPaper(
     const w = natW * scale;
     const h = natH * scale;
     return { x: (l.paperW - w) / 2, y: (l.paperH - h) / 2, w, h };
+  }
+  // **余白すこしは、仕上がり線から測った箱(天地 10mm・左右はノドの下限まで)の真ん中に置く**(2026-12-25。css.ts の plateImgBox と plateShiftPageRules と同じ値:
+  // 用紙の真ん中から、grid.ts の plateShiftMm だけノドの向きへ。左のページ(小口が左)は右へ・右のページは左へ)
+  if (place === 'wide') {
+    const w0 = plateInsetsMm(l, 'wide');
+    const sc = Math.min(PX_MM, (l.trimW - w0.fore * 2) / natW, (l.trimH - w0.top * 2) / natH);
+    const iw = natW * sc;
+    const ih = natH * sc;
+    const shift = plateShiftMm(l, 'wide') * (side === 'left' ? 1 : -1);
+    return { x: (l.paperW - iw) / 2 + shift, y: (l.paperH - ih) / 2, w: iw, h: ih };
   }
   const inset = l.trimW * PLATE_INSET[place];
   // 無線綴じで決まりの入った本は、ノド側だけ下限まで空ける(plateInsetsMm。css.ts の @page platewide / platenarrow と同じ置き方。2026-10-12 修正リスト 4-5)。

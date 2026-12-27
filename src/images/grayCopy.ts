@@ -13,30 +13,53 @@
 // - 灰色の式は CSS の grayscale(1) と同じ(0.2126・0.7152・0.0722。sRGB の値にそのまま掛ける)。白黒の本の見た目を今と変えない
 // - JPEG で書く。**灰色ちょうどの画素は、JPEG にしても R=G=B のまま戻る**(色差の成分がちょうど 128 になる。
 //   neutral.ts は JPEG を 2 段までのずれで無彩色と見る)。透明のある絵(PNG の切り抜きなど)は、JPEG にすると透明が黒くなるので PNG
+// - **白黒の本の背景の写し(tone = 'ground')だけは、式が違う**(0.3・0.59・0.11。2026-12-25 KDP の監査)。下見と前の版の刷りは、
+//   背景を CSS の合成(background-blend-mode: luminosity)で灰色にしていて、その式がこの重み。同じ重みで写しを作れば、刷りの濃さが変わらず、
+//   下見とも同じになる(絵の式で作ると、赤は 77 → 54 と濃くなる)。同じ絵を挿絵と背景の両方に使う本では、写しを2枚作る
 // - 写しは blob URL で持つ(組版の assetUrl はそのまま通す。data URI にすると、組むたびに大きな base64 を作り直す)。
 //   同じ絵は1回だけ作る。保存はしない(開き直したら作り直す)
 // - ブラウザでしか作れない。node の検査では写しが無く、組版は前と同じ filter に戻る(css.ts の img:not(.gray-copy))
 
-/** 元の絵(data URI など)→ 灰色の写しの blob URL */
-const made = new Map<string, string>();
-/** 作っている途中のもの */
-const making = new Map<string, Promise<void>>();
-/** 作れなかった絵(壊れている・読めない)。何度も作り直さない */
-const failed = new Set<string>();
+/** 'image' = 挿絵・章の途中の絵と、カラーの本の「白黒で刷る」背景(CSS の grayscale(1) の式) / 'ground' = 白黒の本の背景(CSS の合成 luminosity の式) */
+export type GrayTone = 'image' | 'ground';
+
+/** 灰色にする重み(R・G・B)。sRGB の値にそのまま掛ける */
+export const GRAY_WEIGHTS: Record<GrayTone, readonly [number, number, number]> = {
+  image: [0.2126, 0.7152, 0.0722],
+  ground: [0.3, 0.59, 0.11],
+};
+
+interface Shelf {
+  /** 元の絵(data URI など)→ 灰色の写しの blob URL */
+  made: Map<string, string>;
+  /** 作っている途中のもの */
+  making: Map<string, Promise<void>>;
+  /** 作れなかった絵(壊れている・読めない)。何度も作り直さない */
+  failed: Set<string>;
+}
+const newShelf = (): Shelf => ({ made: new Map(), making: new Map(), failed: new Set() });
+const shelves: Record<GrayTone, Shelf> = { image: newShelf(), ground: newShelf() };
 
 /** 灰色の写し。まだ作っていない・作れなかったときは undefined */
 export function grayCopyOf(src: string): string | undefined {
-  return made.get(src);
+  return shelves.image.made.get(src);
+}
+
+/** 白黒の本の背景の、灰色の写し。まだ作っていない・作れなかったときは undefined */
+export function grayGroundOf(src: string): string | undefined {
+  return shelves.ground.made.get(src);
 }
 
 /** 写しを作れなかった絵か */
-export function grayCopyFailed(src: string): boolean {
-  return failed.has(src);
+export function grayCopyFailed(src: string, tone: GrayTone = 'image'): boolean {
+  return shelves[tone].failed.has(src);
 }
 
 const JPEG_QUALITY = 0.95;
 
-async function makeOne(src: string): Promise<void> {
+async function makeOne(src: string, tone: GrayTone): Promise<void> {
+  const { made, failed } = shelves[tone];
+  const [wr, wg, wb] = GRAY_WEIGHTS[tone];
   try {
     const blob = await (await fetch(src)).blob();
     const bmp = await createImageBitmap(blob);
@@ -51,7 +74,7 @@ async function makeOne(src: string): Promise<void> {
     const px = img.data;
     let alpha = false;
     for (let i = 0; i < px.length; i += 4) {
-      const y = Math.round(0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2]);
+      const y = Math.round(wr * px[i] + wg * px[i + 1] + wb * px[i + 2]);
       px[i] = y;
       px[i + 1] = y;
       px[i + 2] = y;
@@ -75,8 +98,9 @@ async function makeOne(src: string): Promise<void> {
  * 写しを作る。**全部そろっていれば null を返す**(呼ぶ側は待たずに組める)。
  * 同時に作るのは2枚まで(大きな絵を何枚も一度にほどくと、メモリを食って画面が固まる)
  */
-export function prepareGrayCopies(srcs: Iterable<string>): Promise<void> | null {
+export function prepareGrayCopies(srcs: Iterable<string>, tone: GrayTone = 'image'): Promise<void> | null {
   if (typeof document === 'undefined') return null;
+  const { made, making, failed } = shelves[tone];
   const todo = [...new Set(srcs)].filter((s) => s && !made.has(s) && !failed.has(s));
   if (todo.length === 0) return null;
   const queue = [...todo];
@@ -84,7 +108,7 @@ export function prepareGrayCopies(srcs: Iterable<string>): Promise<void> | null 
     for (let s = queue.shift(); s !== undefined; s = queue.shift()) {
       let p = making.get(s);
       if (!p) {
-        p = makeOne(s).finally(() => making.delete(s));
+        p = makeOne(s, tone).finally(() => making.delete(s));
         making.set(s, p);
       }
       await p;

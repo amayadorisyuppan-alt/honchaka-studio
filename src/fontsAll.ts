@@ -37,3 +37,6 @@ import '@fontsource/reggae-one/400.css';
 import './fonts.css';
 // 縦中横(.tcy)専用の詰め数字。scripts/build-tcy-fonts.py が各書体から作る(理由はそこに)
 import './fonts/tcy.css';
+// Zen の 3 書体の欧文のファイルの写し(縦書きで列の中央に出る「…」「‥」を足したもの)。**元の書体(上の @fontsource/zen-〜)より後に読むこと**(同じ名前の @font-face は後が勝つ)。
+// scripts/build-side-dots.py が作り、typeset/sideDots.ts が縦書きの所でだけ使う
+import './fonts/side.css';

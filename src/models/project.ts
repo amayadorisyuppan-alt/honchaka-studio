@@ -363,6 +363,17 @@ export interface PrintTargetProfile {
    */
   minPages?: number;
   /**
+   * 線の太さの下限(pt。会社の規定)。場面転換の線・奥付の罫・下線・取り消し線を、これより細く引かない(typeset/grid.ts の lineWeightPt)。
+   * 省くと、それぞれの線の太さのまま。段の罫は 1px(0.75pt)より細くできないので、もとから届いている(2026-12-25 1.2.6)
+   */
+  minLinePt?: number;
+  /**
+   * 字の大きさの下限(pt。会社の規定)。柱・ノンブル(grid.ts の runningHeadPt・nombrePt)と、
+   * 表紙の著者名・あらすじ(models/cover.ts の CoverLayout.minTextPt)を、これより小さくしない。
+   * 省くと今までどおり。ルビは本文の半分のまま(読みがなの決まりの大きさ)(2026-12-25 1.2.6)
+   */
+  minTextPt?: number;
+  /**
    * 表4の背に近い下の角(左綴じは右下・右綴じは左下)に空けておくバーコードの大きさ(mm)。
    * 位置は models/cover.ts の coverBarcodeBox が決める。**会社が自動で刷るときだけ**持つ。
    * 省いた会社では、あらすじが表4の下端まで使える
@@ -604,6 +615,9 @@ export const PRINT_TARGETS: Record<PrintTarget, PrintTargetProfile> = {
     rulesSource: 'kdp',
     asksPrinterSpine: false,
     imagePpi: 300,
+    // KDP の「ペーパーバックの提出ガイドライン」: 線は 0.75pt(0.3mm)以上。「ペーパーバックのフォント」: 字は 7pt 以上(2026-12-25 1.2.6)
+    minLinePt: 0.75,
+    minTextPt: 7,
   },
   // 並びは［作るもの］のボタンの順。「その他の印刷所」は最後に置く(名前のある会社のあいだに挟まると見落とす。2026-10-03)
   ...EDITION.printTargets,
@@ -731,8 +745,8 @@ export function trimDimsOf(t: TrimSize): string {
 /**
  * `print` = 版面いっぱい(2026-09-30 追加)。**文字の入った図表のための大きさ。**
  * KDP は絵の中に描かれた文字も検出し、版面(余白の内側)から外に出ていると印刷できない
- * (ユーザーの知見)。「余白すこし」は仕上がりの外周4%(B6 で 5mm)しか空けないので、
- * 図表の端の文字が KDP の余白の下限(小口 6.4mm・ノド 9.6mm 以上)を割る。
+ * (ユーザーの知見)。「余白すこし」は仕上がりの端から 10mm(2026-12-25 から。それまでは外周 4% = B6 で 5mm で、
+ * 図表の端の文字が KDP の余白の下限(小口 6.4mm・ノド 9.6mm 以上)を割っていた)で、本文の余白より外へ出ることがある。
  * この大きさは本文と同じ余白の中に絵を収めるので、絵の端まで文字があっても余白に出ない
  */
 /**
@@ -745,7 +759,7 @@ export type PlateSize = 'full' | 'wide' | 'narrow' | 'print' | 'spread';
 
 export const PLATE_SIZES: Record<PlateSize, { label: string; hint: string }> = {
   full: { label: '全面', hint: '紙の端まで。断裁で外周が少し切れます' },
-  wide: { label: '余白すこし', hint: '仕上がりの外周4%を空けて収めます' },
+  wide: { label: '余白すこし', hint: '仕上がりの端から10mm以上空けて収めます' },
   narrow: { label: '余白おおめ', hint: '仕上がりの外周20%を空けて収めます' },
   print: {
     label: '版面いっぱい',
